@@ -59,8 +59,10 @@ dev = [
   { include-group = "typing" },
 ]
 test = [
+  "anyio>=4",
   "coverage[toml]>=6.3",
   "hypothesis>=5.7.1",
+  "pytest-timeout>=2.3",
 ]
 docs = [
   "sphinx>=5.3",
