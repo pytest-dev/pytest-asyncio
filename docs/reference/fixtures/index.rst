@@ -18,15 +18,17 @@ Fixtures
 
       import asyncio
 
+
       async def test_tcp_server():
           async def handle_client(reader, writer):
               writer.close()
 
           server = await asyncio.start_server(handle_client, host="127.0.0.1", port=0)
-          port = server.sockets[0].getsockname()[1]
+          _port = server.sockets[0].getsockname()[1]
           ...
           server.close()
           await server.wait_closed()
+
 
       async def test_udp_endpoint():
           loop = asyncio.get_running_loop()
@@ -34,7 +36,7 @@ Fixtures
               asyncio.DatagramProtocol,
               local_addr=("127.0.0.1", 0),
           )
-          port = transport.get_extra_info("sockname")[1]
+          _port = transport.get_extra_info("sockname")[1]
           ...
           transport.close()
 

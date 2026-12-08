@@ -205,14 +205,12 @@ def test_unused_port_fixtures_emit_deprecation_warning(
     pytester: Pytester, fixture_name: str
 ):
     pytester.makeini("[pytest]\nasyncio_default_fixture_loop_scope = function")
-    pytester.makepyfile(
-        dedent(f"""\
+    pytester.makepyfile(dedent(f"""\
             pytest_plugins = "pytest_asyncio"
 
             def test_uses_deprecated_fixture({fixture_name}):
                 assert {fixture_name} is not None
-            """)
-    )
+            """))
     result = pytester.runpytest("-W", "default")
     result.assert_outcomes(passed=1, warnings=1)
     result.stdout.fnmatch_lines(
