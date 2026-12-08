@@ -2,15 +2,51 @@
 Fixtures
 ========
 
+.. warning::
+
+   All unused port fixtures (``unused_tcp_port``, ``unused_tcp_port_factory``,
+   ``unused_udp_port``, and ``unused_udp_port_factory``) are deprecated and scheduled
+   for removal in a future release. Binding a temporary socket to port ``0`` and closing
+   it before returning the port number leaves a window in which another process can claim
+   that port before the test server starts.
+
+   Instead, let the server or socket under test bind directly to port ``0`` so the
+   operating system keeps the port reserved, then query the assigned port from the bound
+   socket:
+
+   .. code-block:: python
+
+      import asyncio
+
+      async def test_tcp_server():
+          async def handle_client(reader, writer):
+              writer.close()
+
+          server = await asyncio.start_server(handle_client, host="127.0.0.1", port=0)
+          port = server.sockets[0].getsockname()[1]
+          ...
+          server.close()
+          await server.wait_closed()
+
+      async def test_udp_endpoint():
+          loop = asyncio.get_running_loop()
+          transport, _ = await loop.create_datagram_endpoint(
+              asyncio.DatagramProtocol,
+              local_addr=("127.0.0.1", 0),
+          )
+          port = transport.get_extra_info("sockname")[1]
+          ...
+          transport.close()
+
 unused_tcp_port
 ===============
-Finds and yields a single unused TCP port on the localhost interface. Useful for
-binding temporary test servers.
+*Deprecated.* Finds and yields a single unused TCP port on the localhost interface.
+Useful for binding temporary test servers.
 
 unused_tcp_port_factory
 =======================
-A callable which returns a different unused TCP port each invocation. Useful
-when several unused TCP ports are required in a test.
+*Deprecated.* A callable which returns a different unused TCP port each invocation.
+Useful when several unused TCP ports are required in a test.
 
 .. code-block:: python
 
@@ -19,4 +55,4 @@ when several unused TCP ports are required in a test.
 
 unused_udp_port and unused_udp_port_factory
 ===========================================
-Works just like their TCP counterparts but returns unused UDP ports.
+*Deprecated.* Works just like their TCP counterparts but returns unused UDP ports.

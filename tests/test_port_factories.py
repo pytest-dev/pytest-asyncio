@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from textwrap import dedent
 
+import pytest
 from pytest import Pytester
 
 import pytest_asyncio.plugin
@@ -145,6 +146,10 @@ def test_unused_udp_port_factory_selects_unused_port(pytester: Pytester):
             """))
 
 
+@pytest.mark.filterwarnings(
+    "ignore:The unused_tcp_port_factory fixture is deprecated:"
+    "pytest.PytestDeprecationWarning"
+)
 def test_unused_port_factory_duplicate(unused_tcp_port_factory, monkeypatch):
     """Test correct avoidance of duplicate ports."""
     counter = 0
@@ -164,6 +169,10 @@ def test_unused_port_factory_duplicate(unused_tcp_port_factory, monkeypatch):
     assert unused_tcp_port_factory() > 10000
 
 
+@pytest.mark.filterwarnings(
+    "ignore:The unused_udp_port_factory fixture is deprecated:"
+    "pytest.PytestDeprecationWarning"
+)
 def test_unused_udp_port_factory_duplicate(unused_udp_port_factory, monkeypatch):
     """Test correct avoidance of duplicate UDP ports."""
     counter = 0
@@ -181,3 +190,31 @@ def test_unused_udp_port_factory_duplicate(unused_udp_port_factory, monkeypatch)
 
     assert unused_udp_port_factory() == 10000
     assert unused_udp_port_factory() > 10000
+
+
+@pytest.mark.parametrize(
+    "fixture_name",
+    [
+        "unused_tcp_port",
+        "unused_udp_port",
+        "unused_tcp_port_factory",
+        "unused_udp_port_factory",
+    ],
+)
+def test_unused_port_fixtures_emit_deprecation_warning(
+    pytester: Pytester, fixture_name: str
+):
+    pytester.makeini("[pytest]\nasyncio_default_fixture_loop_scope = function")
+    pytester.makepyfile(
+        dedent(f"""\
+            pytest_plugins = "pytest_asyncio"
+
+            def test_uses_deprecated_fixture({fixture_name}):
+                assert {fixture_name} is not None
+            """)
+    )
+    result = pytester.runpytest("-W", "default")
+    result.assert_outcomes(passed=1, warnings=1)
+    result.stdout.fnmatch_lines(
+        [f"*The {fixture_name} fixture is deprecated*Bind directly to port 0*"]
+    )

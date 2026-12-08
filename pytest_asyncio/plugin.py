@@ -1060,6 +1060,23 @@ def is_async_test(item: Item) -> bool:
     return isinstance(item, PytestAsyncioFunction)
 
 
+_DEPRECATED_PORT_FIXTURE_MSG = """\
+The {fixture_name} fixture is deprecated and scheduled for removal in a future \
+release. Finding an available port and closing the socket before starting a server \
+creates a race condition where another process can claim the port. Bind directly to \
+port 0 in the server or socket under test and read back the assigned port instead \
+(for example via socket.getsockname()[1] or server.sockets[0].getsockname()[1]).\
+"""
+
+
+def _warn_deprecated_unused_port_fixture(fixture_name: str) -> None:
+    warnings.warn(
+        PytestDeprecationWarning(
+            _DEPRECATED_PORT_FIXTURE_MSG.format(fixture_name=fixture_name)
+        )
+    )
+
+
 def _unused_port(socket_type: int) -> int:
     """Find an unused localhost port from 1024-65535 and return it."""
     with contextlib.closing(socket.socket(type=socket_type)) as sock:
@@ -1069,17 +1086,20 @@ def _unused_port(socket_type: int) -> int:
 
 @pytest.fixture
 def unused_tcp_port() -> int:
+    _warn_deprecated_unused_port_fixture("unused_tcp_port")
     return _unused_port(socket.SOCK_STREAM)
 
 
 @pytest.fixture
 def unused_udp_port() -> int:
+    _warn_deprecated_unused_port_fixture("unused_udp_port")
     return _unused_port(socket.SOCK_DGRAM)
 
 
 @pytest.fixture(scope="session")
 def unused_tcp_port_factory() -> Callable[[], int]:
     """A factory function, producing different unused TCP ports."""
+    _warn_deprecated_unused_port_fixture("unused_tcp_port_factory")
     produced = set()
 
     def factory():
@@ -1099,6 +1119,7 @@ def unused_tcp_port_factory() -> Callable[[], int]:
 @pytest.fixture(scope="session")
 def unused_udp_port_factory() -> Callable[[], int]:
     """A factory function, producing different unused UDP ports."""
+    _warn_deprecated_unused_port_fixture("unused_udp_port_factory")
     produced = set()
 
     def factory():
