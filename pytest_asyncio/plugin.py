@@ -1061,11 +1061,11 @@ def is_async_test(item: Item) -> bool:
 
 
 _DEPRECATED_PORT_FIXTURE_MSG = """\
-The {fixture_name} fixture is deprecated and scheduled for removal in a future \
-release. Finding an available port and closing the socket before starting a server \
-creates a race condition where another process can claim the port. Bind directly to \
-port 0 in the server or socket under test and read back the assigned port instead \
-(for example via socket.getsockname()[1] or server.sockets[0].getsockname()[1]).\
+The {fixture_name} fixture is deprecated. Finding an available port and closing \
+the socket before starting a server creates a race condition where another process \
+can claim the port. Bind directly to port 0 in the server or socket under test and \
+read back the assigned port instead (for example via socket.getsockname()[1] or \
+server.sockets[0].getsockname()[1]).\
 """
 
 
