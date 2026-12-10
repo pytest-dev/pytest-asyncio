@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import warnings
 import sys
 from textwrap import dedent
 
@@ -39,8 +41,20 @@ def test_runner_works_with_policy_that_rejects_setting_loop(pytester: Pytester):
             async def test_second():
                 assert asyncio.get_running_loop().is_running()
             """))
+    pytester.makeini(dedent("""\
+            [pytest]
+            asyncio_default_fixture_loop_scope = function
+            """))
 
-    result = pytester.runpytest_subprocess()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        original_policy = asyncio.get_event_loop_policy()
+    try:
+        result = pytester.runpytest()
+    finally:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            asyncio.set_event_loop_policy(original_policy)
 
     result.assert_outcomes(passed=2)
 
