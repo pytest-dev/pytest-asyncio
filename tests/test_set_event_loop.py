@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-import warnings
 import sys
+import warnings
 from textwrap import dedent
 
 import pytest
