@@ -1060,6 +1060,22 @@ def is_async_test(item: Item) -> bool:
     return isinstance(item, PytestAsyncioFunction)
 
 
+_UNUSED_PORT_FIXTURE_DEPRECATED = (
+    "The {} fixture is deprecated because another process can take the port "
+    "before the test binds it. Bind to port 0 and read the port from the "
+    "bound socket instead."
+)
+
+
+def _warn_deprecated_unused_port_fixture(
+    fixture_name: str, *, stacklevel: int = 2
+) -> None:
+    warnings.warn(
+        PytestDeprecationWarning(_UNUSED_PORT_FIXTURE_DEPRECATED.format(fixture_name)),
+        stacklevel=stacklevel,
+    )
+
+
 def _unused_port(socket_type: int) -> int:
     """Find an unused localhost port from 1024-65535 and return it."""
     with contextlib.closing(socket.socket(type=socket_type)) as sock:
@@ -1069,11 +1085,13 @@ def _unused_port(socket_type: int) -> int:
 
 @pytest.fixture
 def unused_tcp_port() -> int:
+    _warn_deprecated_unused_port_fixture("unused_tcp_port")
     return _unused_port(socket.SOCK_STREAM)
 
 
 @pytest.fixture
 def unused_udp_port() -> int:
+    _warn_deprecated_unused_port_fixture("unused_udp_port")
     return _unused_port(socket.SOCK_DGRAM)
 
 
@@ -1084,6 +1102,7 @@ def unused_tcp_port_factory() -> Callable[[], int]:
 
     def factory():
         """Return an unused port."""
+        _warn_deprecated_unused_port_fixture("unused_tcp_port_factory", stacklevel=3)
         port = _unused_port(socket.SOCK_STREAM)
 
         while port in produced:
@@ -1103,6 +1122,7 @@ def unused_udp_port_factory() -> Callable[[], int]:
 
     def factory():
         """Return an unused port."""
+        _warn_deprecated_unused_port_fixture("unused_udp_port_factory", stacklevel=3)
         port = _unused_port(socket.SOCK_DGRAM)
 
         while port in produced:
