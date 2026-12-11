@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from textwrap import dedent
 
 import pytest
@@ -891,6 +892,47 @@ def test_hypothesis_async_test_leaking_task_warns(pytester: Pytester):
     result.stdout.fnmatch_lines(["*PendingTaskWarning*", "*hyp-leak-*"])
 
 
+def test_custom_loop_factory_preserves_existing_task_factory(pytester: Pytester):
+    pytester.makeini(dedent("""\
+        [pytest]
+        asyncio_default_fixture_loop_scope = function
+        asyncio_warn_on_pending_tasks = true
+        """))
+    pytester.makeconftest(dedent("""\
+        import asyncio
+
+        def custom_loop_factory():
+            loop = asyncio.new_event_loop()
+
+            def tagged_task_factory(loop, coro, **kwargs):
+                task = asyncio.Task(coro, loop=loop, **kwargs)
+                task.custom_factory_used = True
+                return task
+
+            loop.set_task_factory(tagged_task_factory)
+            return loop
+
+        def pytest_asyncio_loop_factories(config, item):
+            return {"custom": custom_loop_factory}
+        """))
+    pytester.makepyfile(dedent("""\
+        import asyncio
+        import pytest
+
+        @pytest.mark.asyncio
+        async def test_custom_factory_preserved():
+            task = asyncio.create_task(asyncio.sleep(3600), name="preserved-leak")
+            assert getattr(task, "custom_factory_used", False) is True
+        """))
+    result = pytester.runpytest("--asyncio-mode=strict", "-W", "default")
+    result.assert_outcomes(passed=1, warnings=1)
+    result.stdout.fnmatch_lines(["*PendingTaskWarning*", "*preserved-leak*"])
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 12),
+    reason="asyncio.eager_task_factory was added in Python 3.12",
+)
 def test_custom_loop_factory_with_eager_task_factory(pytester: Pytester):
     pytester.makeini(dedent("""\
         [pytest]

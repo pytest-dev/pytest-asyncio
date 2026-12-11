@@ -81,8 +81,8 @@ class _TaskOwner:
         self.description = description
 
 
-_CURRENT_TASK_OWNER: contextvars.ContextVar[_TaskOwner | None] = (
-    contextvars.ContextVar("_pytest_asyncio_task_owner", default=None)
+_CURRENT_TASK_OWNER: contextvars.ContextVar[_TaskOwner | None] = contextvars.ContextVar(
+    "_pytest_asyncio_task_owner", default=None
 )
 _IN_ASYNCGEN_FINALIZER: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "_pytest_asyncio_in_asyncgen_finalizer", default=False
