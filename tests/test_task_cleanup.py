@@ -145,7 +145,6 @@ def test_completed_and_cancelled_tasks_do_not_warn(pytester: Pytester):
         """))
     pytester.makepyfile(dedent("""\
         import asyncio
-        import contextlib
         import pytest
 
         @pytest.mark.asyncio
@@ -155,8 +154,8 @@ def test_completed_and_cancelled_tasks_do_not_warn(pytester: Pytester):
 
             cancelled_task = asyncio.create_task(asyncio.sleep(3600))
             cancelled_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await cancelled_task
+            await asyncio.gather(cancelled_task, return_exceptions=True)
+            assert cancelled_task.cancelled()
         """))
     result = pytester.runpytest("--asyncio-mode=strict", "-W", "default")
     result.assert_outcomes(passed=1, warnings=0)
@@ -323,7 +322,6 @@ def test_wider_fixture_background_task_produces_no_false_positive(
         """))
     pytester.makepyfile(dedent(f"""\
         import asyncio
-        import contextlib
         import pytest
         import pytest_asyncio
 
@@ -345,8 +343,7 @@ def test_wider_fixture_background_task_produces_no_false_positive(
             yield child_started
             for t in (*children, task):
                 t.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await t
+            await asyncio.gather(*children, task, return_exceptions=True)
 
         @pytest.mark.asyncio(loop_scope="{loop_scope}")
         class TestWithService:
@@ -375,7 +372,6 @@ def test_function_fixture_cleans_up_task_created_by_test(
         """))
     pytester.makepyfile(dedent(f"""\
         import asyncio
-        import contextlib
         import pytest
         import pytest_asyncio
 
@@ -385,8 +381,7 @@ def test_function_fixture_cleans_up_task_created_by_test(
             yield tasks
             for task in tasks:
                 task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
+            await asyncio.gather(*tasks, return_exceptions=True)
 
         @pytest.mark.asyncio(loop_scope="{loop_scope}")
         async def test_hands_off_task_to_fixture(task_reaper):
@@ -528,7 +523,6 @@ def test_coroutine_fixture_pending_task_leak_and_clean_handoff(pytester: Pyteste
         """))
     pytester.makepyfile(dedent("""\
         import asyncio
-        import contextlib
         import pytest
         import pytest_asyncio
 
@@ -544,8 +538,7 @@ def test_coroutine_fixture_pending_task_leak_and_clean_handoff(pytester: Pyteste
         @pytest.mark.asyncio
         async def test_cancels_handed_off_task(handed_off_task):
             handed_off_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await handed_off_task
+            await asyncio.gather(handed_off_task, return_exceptions=True)
 
         @pytest.mark.asyncio
         async def test_uses_leaky_coro_fixture(leaky_coro_fixture):
