@@ -12,13 +12,16 @@ import socket
 import sys
 import traceback
 import warnings
+import weakref
 from asyncio import AbstractEventLoop, Runner
 from collections.abc import (
+    AsyncGenerator as AsyncGeneratorABC,
     AsyncIterable,
     AsyncIterator,
     Awaitable,
     Callable,
     Collection,
+    Coroutine as CoroutineABC,
     Generator,
     Iterable,
     Iterator,
@@ -56,12 +59,217 @@ from pytest import (
 _ScopeName = Literal["session", "package", "module", "class", "function"]
 _R = TypeVar("_R", bound=Awaitable | AsyncIterable | AsyncIterator)
 _P = ParamSpec("_P")
+_T = TypeVar("_T")
 FixtureFunction = Callable[_P, _R]
 LoopFactory: TypeAlias = Callable[[], AbstractEventLoop]
 
 
 class PytestAsyncioError(Exception):
     """Base class for exceptions raised by pytest-asyncio"""
+
+
+class PendingTaskWarning(RuntimeWarning):
+    """Warning emitted when asyncio tasks remain pending after teardown."""
+
+
+class _TaskOwner:
+    """Identifies the test or fixture execution that created asyncio tasks."""
+
+    __slots__ = ("description",)
+
+    def __init__(self, description: str) -> None:
+        self.description = description
+
+
+_CURRENT_TASK_OWNER: contextvars.ContextVar[_TaskOwner | None] = (
+    contextvars.ContextVar("_pytest_asyncio_task_owner", default=None)
+)
+_IN_ASYNCGEN_FINALIZER: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "_pytest_asyncio_in_asyncgen_finalizer", default=False
+)
+_INTERNAL_CONTEXT_VARS: frozenset[contextvars.ContextVar[Any]] = frozenset(
+    {_CURRENT_TASK_OWNER, _IN_ASYNCGEN_FINALIZER}
+)
+
+
+def _format_pending_tasks_warning(
+    tasks: Collection[asyncio.Task[Any]],
+    when: str,
+) -> str:
+    sorted_tasks = sorted(tasks, key=lambda task: (task.get_name(), repr(task)))
+    count = len(sorted_tasks)
+    noun = "task" if count == 1 else "tasks"
+    formatted_tasks = "\n".join(f"  {task!r}" for task in sorted_tasks)
+    return f"{count} asyncio {noun} remained pending {when}:\n{formatted_tasks}"
+
+
+class _PendingTaskTracker:
+    """Tracks task ownership and reports unfinished tasks on an asyncio.Runner."""
+
+    def __init__(self, runner: Runner, scope: _ScopeName) -> None:
+        self._runner = runner
+        self._scope = scope
+        self._task_owners: weakref.WeakKeyDictionary[asyncio.Task[Any], _TaskOwner] = (
+            weakref.WeakKeyDictionary()
+        )
+        self._finalizer_tasks: weakref.WeakSet[asyncio.Task[Any]] = weakref.WeakSet()
+        self._reported_tasks: weakref.WeakSet[asyncio.Task[Any]] = weakref.WeakSet()
+
+    def install(self) -> None:
+        loop = self._runner.get_loop()
+        prev_factory = loop.get_task_factory()
+
+        def _tracking_task_factory(
+            task_loop: AbstractEventLoop,
+            coro: Any,
+            **kwargs: Any,
+        ) -> asyncio.Future[Any]:
+            if prev_factory is not None:
+                task = prev_factory(task_loop, coro, **kwargs)
+            else:
+                task = asyncio.Task(coro, loop=task_loop, **kwargs)
+            if isinstance(task, asyncio.Task):
+                ctx = kwargs.get("context")
+                owner = (
+                    ctx.get(_CURRENT_TASK_OWNER)
+                    if ctx is not None
+                    else _CURRENT_TASK_OWNER.get()
+                )
+                if owner is not None:
+                    self._task_owners[task] = owner
+                is_finalizer = (
+                    ctx.get(_IN_ASYNCGEN_FINALIZER)
+                    if ctx is not None
+                    else _IN_ASYNCGEN_FINALIZER.get()
+                )
+                if is_finalizer:
+                    self._finalizer_tasks.add(task)
+            try:
+                return task
+            finally:
+                del task
+
+        loop.set_task_factory(_tracking_task_factory)
+
+    def _get_task_owner(self, task: asyncio.Task[Any]) -> _TaskOwner | None:
+        owner = self._task_owners.get(task)
+        if owner is not None:
+            return owner
+        # Python 3.12+ fallback if user code replaced loop.set_task_factory().
+        get_context = getattr(task, "get_context", None)
+        if get_context is not None:
+            return get_context().get(_CURRENT_TASK_OWNER)
+        return None
+
+    def _collect_leaked_tasks(
+        self,
+        *,
+        owner: _TaskOwner | None = None,
+        filter_by_owner: bool = False,
+    ) -> set[asyncio.Task[Any]]:
+        loop = self._runner.get_loop()
+        if loop.is_closed():
+            return set()
+
+        def _matches(task: asyncio.Task[Any]) -> bool:
+            if task.done() or task in self._reported_tasks:
+                return False
+            if filter_by_owner:
+                return self._get_task_owner(task) is owner
+            return True
+
+        pending = {task for task in asyncio.all_tasks(loop) if _matches(task)}
+        if not pending:
+            return set()
+
+        fin_pending = {task for task in pending if task in self._finalizer_tasks}
+        leaked = pending - fin_pending
+
+        if fin_pending:
+            # Give GC-scheduled async generator finalizers one loop turn so clean
+            # async generators finish without false positives, while hanging
+            # finalizers or tasks spawned during finalization are still detected.
+            self._runner.run(asyncio.sleep(0))
+            if not loop.is_closed():
+                for task in asyncio.all_tasks(loop):
+                    if _matches(task):
+                        leaked.add(task)
+
+        return leaked
+
+    def check_owner(self, owner: _TaskOwner) -> None:
+        leaked = self._collect_leaked_tasks(owner=owner, filter_by_owner=True)
+        if not leaked:
+            return
+        self._reported_tasks.update(leaked)
+        warnings.warn(
+            _format_pending_tasks_warning(leaked, f"after {owner.description}"),
+            PendingTaskWarning,
+        )
+
+    def collect_remaining_warnings(self) -> list[str]:
+        leaked = self._collect_leaked_tasks(filter_by_owner=False)
+        if not leaked:
+            return []
+        self._reported_tasks.update(leaked)
+
+        by_owner: dict[_TaskOwner | None, list[asyncio.Task[Any]]] = {}
+        for task in leaked:
+            by_owner.setdefault(self._get_task_owner(task), []).append(task)
+
+        messages: list[str] = []
+        for owner, tasks in by_owner.items():
+            when = (
+                f"after {owner.description}"
+                if owner is not None
+                else f"when the {self._scope}-scoped event loop closed"
+            )
+            messages.append(_format_pending_tasks_warning(tasks, when))
+        return messages
+
+
+_RUNNER_TASK_TRACKERS: weakref.WeakKeyDictionary[Runner, _PendingTaskTracker] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _run_with_task_owner(
+    runner: Runner,
+    coro: CoroutineABC[Any, Any, _T],
+    context: contextvars.Context,
+    owner: _TaskOwner | None,
+) -> _T:
+    if owner is None:
+        return runner.run(coro, context=context)
+
+    async def _tracked() -> _T:
+        owner_token = _CURRENT_TASK_OWNER.set(owner)
+        hooks = sys.get_asyncgen_hooks()
+        orig_finalizer = hooks.finalizer
+        if orig_finalizer is not None:
+
+            def _wrapped_finalizer(agen: AsyncGeneratorABC[Any, Any]) -> None:
+                fin_token = _IN_ASYNCGEN_FINALIZER.set(True)
+                try:
+                    orig_finalizer(agen)
+                finally:
+                    _IN_ASYNCGEN_FINALIZER.reset(fin_token)
+
+            sys.set_asyncgen_hooks(
+                firstiter=hooks.firstiter,
+                finalizer=_wrapped_finalizer,
+            )
+        try:
+            return await coro
+        finally:
+            if orig_finalizer is not None:
+                sys.set_asyncgen_hooks(
+                    firstiter=hooks.firstiter,
+                    finalizer=orig_finalizer,
+                )
+            _CURRENT_TASK_OWNER.reset(owner_token)
+
+    return runner.run(_tracked(), context=context)
 
 
 class Mode(str, enum.Enum):
@@ -107,6 +315,13 @@ def pytest_addoption(parser: Parser, pluginmanager: PytestPluginManager) -> None
         default=None,
         help="enable asyncio debug mode for the default event loop",
     )
+    group.addoption(
+        "--asyncio-warn-on-pending-tasks",
+        dest="asyncio_warn_on_pending_tasks",
+        action="store_true",
+        default=None,
+        help="emit a warning if asyncio tasks remain pending after teardown",
+    )
     parser.addini(
         "asyncio_mode",
         help="default value for --asyncio-mode",
@@ -115,6 +330,12 @@ def pytest_addoption(parser: Parser, pluginmanager: PytestPluginManager) -> None
     parser.addini(
         "asyncio_debug",
         help="enable asyncio debug mode for the default event loop",
+        type="bool",
+        default="false",
+    )
+    parser.addini(
+        "asyncio_warn_on_pending_tasks",
+        help="emit a warning if asyncio tasks remain pending after teardown",
         type="bool",
         default="false",
     )
@@ -228,6 +449,17 @@ def _get_asyncio_debug(config: Config) -> bool:
         return val == "true"
 
 
+def _get_warn_on_pending_tasks(config: Config) -> bool:
+    val = config.getoption("asyncio_warn_on_pending_tasks")
+    if val is None:
+        val = config.getini("asyncio_warn_on_pending_tasks")
+
+    if isinstance(val, bool):
+        return val
+    else:
+        return val == "true"
+
+
 _INVALID_LOOP_FACTORIES = """\
 pytest_asyncio_loop_factories must return a non-empty mapping of \
 factory names to callables.
@@ -304,11 +536,13 @@ def pytest_report_header(config: Config) -> list[str]:
     """Add asyncio config to pytest header."""
     mode = _get_asyncio_mode(config)
     debug = _get_asyncio_debug(config)
+    warn_on_pending_tasks = _get_warn_on_pending_tasks(config)
     default_fixture_loop_scope = config.getini("asyncio_default_fixture_loop_scope")
     default_test_loop_scope = _get_default_test_loop_scope(config)
     header = [
         f"mode={mode}",
         f"debug={debug}",
+        f"warn_on_pending_tasks={warn_on_pending_tasks}",
         f"asyncio_default_fixture_loop_scope={default_fixture_loop_scope}",
         f"asyncio_default_test_loop_scope={default_test_loop_scope}",
     ]
@@ -327,9 +561,9 @@ def _fixture_synchronizer(
     elif inspect.iscoroutinefunction(fixturedef.func):
         return _wrap_async_fixture(fixture_function, runner, request)  # type: ignore[arg-type]
     elif inspect.isgeneratorfunction(fixturedef.func):
-        return _wrap_syncgen_fixture(fixture_function, runner)  # type: ignore[arg-type]
+        return _wrap_syncgen_fixture(fixture_function, runner, request)  # type: ignore[arg-type]
     else:
-        return _wrap_sync_fixture(fixture_function, runner)  # type: ignore[arg-type]
+        return _wrap_sync_fixture(fixture_function, runner, request)  # type: ignore[arg-type]
 
 
 SyncGenFixtureParams = ParamSpec("SyncGenFixtureParams")
@@ -341,14 +575,39 @@ def _wrap_syncgen_fixture(
         SyncGenFixtureParams, Generator[SyncGenFixtureYieldType]
     ],
     runner: Runner,
+    request: FixtureRequest,
 ) -> Callable[SyncGenFixtureParams, Generator[SyncGenFixtureYieldType]]:
+    tracker = _RUNNER_TASK_TRACKERS.get(runner)
+    owner = (
+        _TaskOwner(
+            f"teardown of {request.scope}-scoped fixture {request.fixturename!r}"
+        )
+        if tracker is not None
+        else None
+    )
+
     @functools.wraps(fixture_function)
     def _syncgen_fixture_wrapper(
         *args: SyncGenFixtureParams.args,
         **kwargs: SyncGenFixtureParams.kwargs,
     ) -> Generator[SyncGenFixtureYieldType]:
+        if tracker is None or owner is None:
+            with _temporary_event_loop(runner.get_loop()):
+                yield from fixture_function(*args, **kwargs)
+            return
+
+        gen = fixture_function(*args, **kwargs)
         with _temporary_event_loop(runner.get_loop()):
-            yield from fixture_function(*args, **kwargs)
+            while True:
+                token = _CURRENT_TASK_OWNER.set(owner)
+                try:
+                    value = next(gen)
+                except StopIteration:
+                    break
+                finally:
+                    _CURRENT_TASK_OWNER.reset(token)
+                yield value
+        tracker.check_owner(owner)
 
     return _syncgen_fixture_wrapper
 
@@ -360,14 +619,33 @@ SyncFixtureReturnType = TypeVar("SyncFixtureReturnType")
 def _wrap_sync_fixture(
     fixture_function: Callable[SyncFixtureParams, SyncFixtureReturnType],
     runner: Runner,
+    request: FixtureRequest,
 ) -> Callable[SyncFixtureParams, SyncFixtureReturnType]:
+    tracker = _RUNNER_TASK_TRACKERS.get(runner)
+    owner = (
+        _TaskOwner(
+            f"teardown of {request.scope}-scoped fixture {request.fixturename!r}"
+        )
+        if tracker is not None
+        else None
+    )
+
     @functools.wraps(fixture_function)
     def _sync_fixture_wrapper(
         *args: SyncFixtureParams.args,
         **kwargs: SyncFixtureParams.kwargs,
     ) -> SyncFixtureReturnType:
+        if tracker is None or owner is None:
+            with _temporary_event_loop(runner.get_loop()):
+                return fixture_function(*args, **kwargs)
+
+        request.addfinalizer(functools.partial(tracker.check_owner, owner))
         with _temporary_event_loop(runner.get_loop()):
-            return fixture_function(*args, **kwargs)
+            token = _CURRENT_TASK_OWNER.set(owner)
+            try:
+                return fixture_function(*args, **kwargs)
+            finally:
+                _CURRENT_TASK_OWNER.reset(token)
 
     return _sync_fixture_wrapper
 
@@ -400,6 +678,15 @@ def _wrap_asyncgen_fixture(
     runner: Runner,
     request: FixtureRequest,
 ) -> Callable[AsyncGenFixtureParams, AsyncGenFixtureYieldType]:
+    tracker = _RUNNER_TASK_TRACKERS.get(runner)
+    owner = (
+        _TaskOwner(
+            f"teardown of {request.scope}-scoped fixture {request.fixturename!r}"
+        )
+        if tracker is not None
+        else None
+    )
+
     @functools.wraps(fixture_function)
     def _asyncgen_fixture_wrapper(
         *args: AsyncGenFixtureParams.args,
@@ -413,7 +700,7 @@ def _wrap_asyncgen_fixture(
 
         context = contextvars.copy_context()
         try:
-            result = runner.run(setup(), context=context)
+            result = _run_with_task_owner(runner, setup(), context, owner)
         except asyncio.CancelledError as e:
             raise _cancelled_fixture_error("setup", request) from e
 
@@ -433,12 +720,14 @@ def _wrap_asyncgen_fixture(
                     raise ValueError(msg)
 
             try:
-                runner.run(async_finalizer(), context=context)
+                _run_with_task_owner(runner, async_finalizer(), context, owner)
             except asyncio.CancelledError as e:
                 raise _cancelled_fixture_error("teardown", request) from e
             finally:
                 if reset_contextvars is not None:
                     reset_contextvars()
+            if tracker is not None and owner is not None:
+                tracker.check_owner(owner)
 
         request.addfinalizer(finalizer)
         return result
@@ -457,6 +746,15 @@ def _wrap_async_fixture(
     runner: Runner,
     request: FixtureRequest,
 ) -> Callable[AsyncFixtureParams, AsyncFixtureReturnType]:
+    tracker = _RUNNER_TASK_TRACKERS.get(runner)
+    owner = (
+        _TaskOwner(
+            f"teardown of {request.scope}-scoped fixture {request.fixturename!r}"
+        )
+        if tracker is not None
+        else None
+    )
+
     @functools.wraps(fixture_function)
     def _async_fixture_wrapper(
         *args: AsyncFixtureParams.args,
@@ -468,9 +766,12 @@ def _wrap_async_fixture(
 
         context = contextvars.copy_context()
         try:
-            result = runner.run(setup(), context=context)
+            result = _run_with_task_owner(runner, setup(), context, owner)
         except asyncio.CancelledError as e:
             raise _cancelled_fixture_error("setup", request) from e
+
+        if tracker is not None and owner is not None:
+            request.addfinalizer(functools.partial(tracker.check_owner, owner))
 
         # Copy the context vars modified by the setup task into the current
         # context, and (if needed) add a finalizer to reset them.
@@ -500,6 +801,8 @@ def _apply_contextvar_changes(
     """
     context_tokens = []
     for var in context:
+        if var in _INTERNAL_CONTEXT_VARS:
+            continue
         try:
             if var.get() is context.get(var):
                 # This variable is not modified, so leave it as-is.
@@ -578,13 +881,29 @@ class PytestAsyncioFunction(Function):
     def runtest(self) -> None:
         runner_fixture_id = f"_{self._loop_scope}_scoped_runner"
         runner = self._request.getfixturevalue(runner_fixture_id)
+        tracker = _RUNNER_TASK_TRACKERS.get(runner)
+        owner = (
+            _TaskOwner(f"test {self.nodeid!r} finished")
+            if tracker is not None
+            else None
+        )
+        self._pending_task_check: tuple[_PendingTaskTracker, _TaskOwner] | None = (
+            (tracker, owner) if tracker is not None and owner is not None else None
+        )
         context = contextvars.copy_context()
         synchronized_obj = _synchronize_coroutine(
-            getattr(*self._synchronization_target_attr), runner, context
+            getattr(*self._synchronization_target_attr), runner, context, owner
         )
         with MonkeyPatch.context() as c:
             c.setattr(*self._synchronization_target_attr, synchronized_obj)
             super().runtest()
+
+    def teardown(self) -> None:
+        super().teardown()
+        pending_task_check = getattr(self, "_pending_task_check", None)
+        if pending_task_check is not None and self._loop_scope != "function":
+            tracker, owner = pending_task_check
+            tracker.check_owner(owner)
 
     @functools.cached_property
     def _loop_scope(self) -> _ScopeName:
@@ -897,6 +1216,7 @@ def _synchronize_coroutine(
     func: Callable[..., CoroutineType],
     runner: asyncio.Runner,
     context: contextvars.Context,
+    owner: _TaskOwner | None = None,
 ):
     """
     Return a sync wrapper around a coroutine executing it in the
@@ -906,7 +1226,7 @@ def _synchronize_coroutine(
     @functools.wraps(func)
     def inner(*args, **kwargs):
         coro = func(*args, **kwargs)
-        runner.run(coro, context=context)
+        _run_with_task_owner(runner, coro, context, owner)
 
     return inner
 
@@ -1014,18 +1334,27 @@ def _create_scoped_runner_fixture(scope: _ScopeName) -> Callable:
         request: FixtureRequest,
     ) -> Iterator[Runner]:
         debug_mode = _get_asyncio_debug(request.config)
+        warn_on_pending_tasks = _get_warn_on_pending_tasks(request.config)
         with _restore_event_loop_policy():
             runner = Runner(
                 debug=debug_mode,
                 loop_factory=_asyncio_loop_factory,
             ).__enter__()
+            tracker: _PendingTaskTracker | None = None
+            if warn_on_pending_tasks:
+                tracker = _PendingTaskTracker(runner, scope)
+                tracker.install()
+                _RUNNER_TASK_TRACKERS[runner] = tracker
             if _asyncio_loop_factory is not None:
                 _set_event_loop(runner.get_loop())
+            pending_warnings: list[str] = []
             try:
                 yield runner
             except Exception as e:
                 runner.__exit__(type(e), e, e.__traceback__)
             else:
+                if tracker is not None:
+                    pending_warnings = tracker.collect_remaining_warnings()
                 with warnings.catch_warnings():
                     warnings.filterwarnings(
                         "ignore", ".*BaseEventLoop.shutdown_asyncgens.*", RuntimeWarning
@@ -1040,6 +1369,8 @@ def _create_scoped_runner_fixture(scope: _ScopeName) -> Callable:
             finally:
                 if _asyncio_loop_factory is not None:
                     _set_event_loop(None)
+            for message in pending_warnings:
+                warnings.warn(message, PendingTaskWarning)
 
     return _scoped_runner
 
