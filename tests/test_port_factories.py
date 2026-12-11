@@ -193,26 +193,29 @@ def test_unused_udp_port_factory_duplicate(unused_udp_port_factory, monkeypatch)
 
 
 @pytest.mark.parametrize(
-    "fixture_name",
+    ("fixture_name", "use_expr"),
     [
-        "unused_tcp_port",
-        "unused_udp_port",
-        "unused_tcp_port_factory",
-        "unused_udp_port_factory",
+        ("unused_tcp_port", "unused_tcp_port"),
+        ("unused_udp_port", "unused_udp_port"),
+        ("unused_tcp_port_factory", "unused_tcp_port_factory()"),
+        ("unused_udp_port_factory", "unused_udp_port_factory()"),
     ],
 )
 def test_unused_port_fixtures_emit_deprecation_warning(
-    pytester: Pytester, fixture_name: str
+    pytester: Pytester, fixture_name: str, use_expr: str
 ):
     pytester.makeini("[pytest]\nasyncio_default_fixture_loop_scope = function")
     pytester.makepyfile(dedent(f"""\
             pytest_plugins = "pytest_asyncio"
 
-            def test_uses_deprecated_fixture({fixture_name}):
-                assert {fixture_name} is not None
+            def test_uses_deprecated_fixture_first({fixture_name}):
+                assert {use_expr} is not None
+
+            def test_uses_deprecated_fixture_second({fixture_name}):
+                assert {use_expr} is not None
             """))
     result = pytester.runpytest("-W", "default")
-    result.assert_outcomes(passed=1, warnings=1)
+    result.assert_outcomes(passed=2, warnings=2)
     result.stdout.fnmatch_lines(
-        [f"*The {fixture_name} fixture is deprecated*Bind directly to port 0*"]
+        [f"*PytestDeprecationWarning: The {fixture_name} fixture is deprecated*"]
     )

@@ -1060,20 +1060,19 @@ def is_async_test(item: Item) -> bool:
     return isinstance(item, PytestAsyncioFunction)
 
 
-_DEPRECATED_PORT_FIXTURE_MSG = """\
-The {fixture_name} fixture is deprecated. Finding an available port and closing \
-the socket before starting a server creates a race condition where another process \
-can claim the port. Bind directly to port 0 in the server or socket under test and \
-read back the assigned port instead (for example via socket.getsockname()[1] or \
-server.sockets[0].getsockname()[1]).\
-"""
+_UNUSED_PORT_FIXTURE_DEPRECATED = (
+    "The {} fixture is deprecated because another process can take the port "
+    "before the test binds it. Bind to port 0 and read the port from the "
+    "bound socket instead."
+)
 
 
-def _warn_deprecated_unused_port_fixture(fixture_name: str) -> None:
+def _warn_deprecated_unused_port_fixture(
+    fixture_name: str, *, stacklevel: int = 2
+) -> None:
     warnings.warn(
-        PytestDeprecationWarning(
-            _DEPRECATED_PORT_FIXTURE_MSG.format(fixture_name=fixture_name)
-        )
+        PytestDeprecationWarning(_UNUSED_PORT_FIXTURE_DEPRECATED.format(fixture_name)),
+        stacklevel=stacklevel,
     )
 
 
@@ -1099,11 +1098,11 @@ def unused_udp_port() -> int:
 @pytest.fixture(scope="session")
 def unused_tcp_port_factory() -> Callable[[], int]:
     """A factory function, producing different unused TCP ports."""
-    _warn_deprecated_unused_port_fixture("unused_tcp_port_factory")
     produced = set()
 
     def factory():
         """Return an unused port."""
+        _warn_deprecated_unused_port_fixture("unused_tcp_port_factory", stacklevel=3)
         port = _unused_port(socket.SOCK_STREAM)
 
         while port in produced:
@@ -1119,11 +1118,11 @@ def unused_tcp_port_factory() -> Callable[[], int]:
 @pytest.fixture(scope="session")
 def unused_udp_port_factory() -> Callable[[], int]:
     """A factory function, producing different unused UDP ports."""
-    _warn_deprecated_unused_port_fixture("unused_udp_port_factory")
     produced = set()
 
     def factory():
         """Return an unused port."""
+        _warn_deprecated_unused_port_fixture("unused_udp_port_factory", stacklevel=3)
         port = _unused_port(socket.SOCK_DGRAM)
 
         while port in produced:
