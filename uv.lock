@@ -21,6 +21,19 @@ wheels = [
 ]
 
 [[package]]
+name = "anyio"
+version = "4.16.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "idna" },
+    { name = "typing-extensions", marker = "python_full_version < '3.15'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a1/98/7e457a3b014976887a050561955c0b76e1e7e2d6e27b78ecef2ef80518f2/anyio-4.16.0.tar.gz", hash = "sha256:59bb03251907983d1603d27c3087ddb1e93299ea2163adcdba37899a4fb12ffb", size = 310971, upload-time = "2026-11-01T11:20:07.282Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a9/16/7757fb84c819accc7d7e9af5291b261e4abb8627ee040f99e7d35ef2457a/anyio-4.16.0-py3-none-any.whl", hash = "sha256:c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026", size = 134521, upload-time = "2026-11-01T11:20:05.59Z" },
+]
+
+[[package]]
 name = "attrs"
 version = "26.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1053,6 +1066,7 @@ build = [
     { name = "twine" },
 ]
 dev = [
+    { name = "anyio" },
     { name = "build" },
     { name = "check-wheel-contents" },
     { name = "coverage", extra = ["toml"] },
@@ -1060,6 +1074,7 @@ dev = [
     { name = "pre-commit" },
     { name = "pyright", extra = ["nodejs"] },
     { name = "pytest" },
+    { name = "pytest-timeout" },
     { name = "sphinx" },
     { name = "sphinx-rtd-theme" },
     { name = "sphinx-tabs" },
@@ -1071,8 +1086,10 @@ docs = [
     { name = "sphinx-tabs" },
 ]
 test = [
+    { name = "anyio" },
     { name = "coverage", extra = ["toml"] },
     { name = "hypothesis" },
+    { name = "pytest-timeout" },
 ]
 typing = [
     { name = "pyright", extra = ["nodejs"] },
@@ -1089,6 +1106,7 @@ build = [
     { name = "twine" },
 ]
 dev = [
+    { name = "anyio", specifier = ">=4" },
     { name = "build" },
     { name = "check-wheel-contents" },
     { name = "coverage", extras = ["toml"], specifier = ">=6.3" },
@@ -1096,6 +1114,7 @@ dev = [
     { name = "pre-commit" },
     { name = "pyright", extras = ["nodejs"] },
     { name = "pytest" },
+    { name = "pytest-timeout", specifier = ">=2.3" },
     { name = "sphinx", specifier = ">=5.3" },
     { name = "sphinx-rtd-theme", specifier = ">=1" },
     { name = "sphinx-tabs", specifier = ">=3.5" },
@@ -1107,12 +1126,26 @@ docs = [
     { name = "sphinx-tabs", specifier = ">=3.5" },
 ]
 test = [
+    { name = "anyio", specifier = ">=4" },
     { name = "coverage", extras = ["toml"], specifier = ">=6.3" },
     { name = "hypothesis", specifier = ">=5.7.1" },
+    { name = "pytest-timeout", specifier = ">=2.3" },
 ]
 typing = [
     { name = "pyright", extras = ["nodejs"] },
     { name = "pytest" },
+]
+
+[[package]]
+name = "pytest-timeout"
+version = "2.4.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pytest" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ac/82/4c9ecabab13363e72d880f2fb504c5f750433b2b6f16e99f4ec21ada284c/pytest_timeout-2.4.0.tar.gz", hash = "sha256:7e68e90b01f9eff71332b25001f85c75495fc4e3a836701876183c4bcfd0540a", size = 17973, upload-time = "2025-05-05T19:44:34.99Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/fa/b6/3127540ecdf1464a00e5a01ee60a1b09175f6913f0644ac748494d9c4b21/pytest_timeout-2.4.0-py3-none-any.whl", hash = "sha256:c42667e5cdadb151aeb5b26d114aff6bdf5a907f176a007a30b940d3d865b5c2", size = 14382, upload-time = "2025-05-05T19:44:33.502Z" },
 ]
 
 [[package]]
