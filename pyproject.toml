@@ -59,8 +59,10 @@ dev = [
   { include-group = "typing" },
 ]
 test = [
-  "coverage[toml]>=6.3",
+  "anyio>=4",
+  "coverage[toml]>=7.10",
   "hypothesis>=5.7.1",
+  "pytest-timeout>=2.3",
 ]
 docs = [
   "sphinx>=5.3",
@@ -149,12 +151,21 @@ filterwarnings = [
 ]
 
 [tool.coverage.run]
-source = [
+source_pkgs = [
   "pytest_asyncio",
 ]
 branch = true
 data_file = "coverage/coverage"
 parallel = true
+patch = [
+  "subprocess",
+]
+
+[tool.coverage.paths]
+source = [
+  "pytest_asyncio",
+  "*/site-packages/pytest_asyncio",
+]
 
 [tool.coverage.report]
 show_missing = true
