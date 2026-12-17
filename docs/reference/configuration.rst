@@ -37,6 +37,39 @@ The value can also be set via the ``--asyncio-debug`` command-line option:
 
 By default, asyncio debug mode is disabled.
 
+.. _configuration/asyncio_warn_on_pending_tasks:
+
+asyncio_warn_on_pending_tasks
+=============================
+Emits a ``pytest_asyncio.PendingTaskWarning`` (a subclass of ``RuntimeWarning``) if any asyncio tasks remain unfinished when a test, fixture, or event loop scope finishes tearing down.
+
+Pending task warnings can be enabled via the ``asyncio_warn_on_pending_tasks`` configuration option in the `configuration file
+<https://docs.pytest.org/en/latest/reference/customize.html>`_:
+
+.. code-block:: ini
+
+   # pytest.ini
+   [pytest]
+   asyncio_warn_on_pending_tasks = true
+
+The value can also be enabled via the ``--asyncio-warn-on-pending-tasks`` command-line option:
+
+.. code-block:: bash
+
+   $ pytest tests --asyncio-warn-on-pending-tasks
+
+To treat pending tasks as test errors, promote ``pytest_asyncio.PendingTaskWarning`` using pytest's standard warning filters:
+
+.. code-block:: toml
+
+   [tool.pytest.ini_options]
+   asyncio_warn_on_pending_tasks = true
+   filterwarnings = [
+       "error::pytest_asyncio.PendingTaskWarning",
+   ]
+
+By default, pending task warnings are disabled.
+
 asyncio_mode
 ============
 The pytest-asyncio mode can be set by the ``asyncio_mode`` configuration option in the `configuration file
