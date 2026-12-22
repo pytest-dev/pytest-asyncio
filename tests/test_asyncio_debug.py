@@ -124,7 +124,9 @@ def test_asyncio_debug_with_different_loop_scopes(pytester: Pytester, loop_scope
     result.assert_outcomes(passed=1)
 
 
-def test_asyncio_debug_with_async_fixtures(pytester: Pytester):
+import pytest_asyncio
+
+pytest_plugins = "pytest_asyncio"
     pytester.makeini("[pytest]\nasyncio_default_fixture_loop_scope = function")
     pytester.makepyfile(dedent("""\
             import asyncio
