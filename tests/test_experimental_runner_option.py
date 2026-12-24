@@ -8,6 +8,11 @@ import pytest
 from pytest import MonkeyPatch, Pytester
 
 
+@pytest.fixture(autouse=True)
+def _ignore_runner_of_outer_session(pytester: Pytester, monkeypatch: MonkeyPatch):
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+
+
 @pytest.mark.parametrize(
     ("setting", "same_task"),
     [
@@ -17,11 +22,8 @@ from pytest import MonkeyPatch, Pytester
     ],
 )
 def test_only_the_enabled_option_tears_down_a_fixture_in_its_setup_task(
-    pytester: Pytester, monkeypatch: MonkeyPatch, setting: str, same_task: str
+    pytester: Pytester, setting: str, same_task: str
 ):
-    # The runner selected for this session would override the setting
-    # under test.
-    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     pytester.makeini(
         f"[pytest]\nasyncio_default_fixture_loop_scope = function\n{setting}"
     )

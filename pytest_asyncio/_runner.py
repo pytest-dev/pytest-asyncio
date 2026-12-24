@@ -1,126 +1,87 @@
-"""
-Run each async generator fixture in one asyncio task, from setup to teardown.
-
-pytest calls a fixture's setup, the test and the fixture's teardown as
-separate synchronous calls. A fixture's task stays alive between those
-calls, so the context managers around its yield are entered and exited
-in the same task.
-"""
+"""Run each async generator fixture in one task, so timeouts can span its yield."""
 
 from __future__ import annotations
 
 import asyncio
 import contextvars
-from collections.abc import AsyncGenerator, Coroutine
+from collections.abc import Coroutine
+from contextlib import AbstractAsyncContextManager
 from typing import Any, Generic, TypeVar
 
 _T = TypeVar("_T")
 
 
 class FixtureTask(Generic[_T]):
-    """
-    Run setup and teardown in one task, waiting for pytest between them.
-
-    Between setup and teardown the fixture is held: suspended at its
-    yield while pytest uses its value. A fixture cancelled while held
-    (e.g., by its task group or timeout) stays held until pytest has
-    torn down its dependents.
-    """
+    """A task that keeps a fixture set up until pytest tears it down."""
 
     def __init__(
         self,
-        gen: AsyncGenerator[_T],
+        fixture: AbstractAsyncContextManager[_T],
         *,
-        loop: asyncio.AbstractEventLoop,
         name: str,
+        loop: asyncio.AbstractEventLoop,
         context: contextvars.Context,
     ) -> None:
-        self.name = name
-        self.cancelled_while_held: asyncio.Future[str] = loop.create_future()
-        self._gen = gen
-        self._yielded: asyncio.Future[_T] = loop.create_future()
+        self._name = name
+        self._value: asyncio.Future[_T] = loop.create_future()
         self._teardown_requested = asyncio.Event()
-        self.task = loop.create_task(self._run(), context=context)
+        self.cancelled_while_in_use: asyncio.Future[str] = loop.create_future()
+        self.task = loop.create_task(self._run(fixture), context=context)
 
     async def set_up(self) -> _T:
         __tracebackhide__ = True
-        ended_or_yielded: set[asyncio.Future[Any]] = {self.task, self._yielded}
+        value_or_failure: set[asyncio.Future[Any]] = {self._value, self.task}
         try:
-            await asyncio.wait(ended_or_yielded, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait(value_or_failure, return_when=asyncio.FIRST_COMPLETED)
         except asyncio.CancelledError:
             self.abandon()
             await self.task
             raise
-        if not self._yielded.done():
-            self.task.result()  # Raises the error that ended the setup.
-        return self._yielded.result()
-
-    def request_teardown(self) -> None:
-        self._teardown_requested.set()
-
-    def abandon(self) -> None:
-        """End a fixture that pytest never receives."""
-        # A fixture that has yielded needs its normal teardown. One already
-        # asked to end may be cleaning up, which a cancellation would cut short.
-        if not self._yielded.done() and not self._teardown_requested.is_set():
-            self.task.cancel()
-        self.request_teardown()
+        setup_failed = not self._value.done()
+        if setup_failed:
+            self.task.result()
+        return self._value.result()
 
     async def tear_down(self) -> None:
         __tracebackhide__ = True
-        self.request_teardown()
+        self._teardown_requested.set()
         await self.task
 
-    async def _run(self) -> None:
-        __tracebackhide__ = True
-        self._yielded.set_result(await anext(self._gen))
-        cancellation = await self._wait_for_teardown_request()
-        try:
-            if cancellation is None:
-                await anext(self._gen)
-            else:
-                await self._gen.athrow(cancellation)
-        except StopAsyncIteration:
+    def abandon(self) -> None:
+        """End a fixture that pytest will not tear down."""
+        if self._teardown_requested.is_set():
             return
-        try:
-            msg = f"Async generator fixture {self.name!r} didn't stop. Yield only once."
-            raise ValueError(msg)
-        finally:
-            # Exit the generator's context managers in this task.
-            await self._gen.aclose()
+        self._teardown_requested.set()
+        still_setting_up = not self._value.done()
+        if still_setting_up:
+            self.task.cancel()
 
-    async def _wait_for_teardown_request(self) -> asyncio.CancelledError | None:
-        cancellation: asyncio.CancelledError | None = None
+    async def _run(self, fixture: AbstractAsyncContextManager[_T]) -> None:
+        __tracebackhide__ = True
+        async with fixture as value:
+            self._value.set_result(value)
+            await self._wait_for_teardown_deferring_cancellation()
+
+    async def _wait_for_teardown_deferring_cancellation(self) -> None:
+        __tracebackhide__ = True
+        first_cancellation: asyncio.CancelledError | None = None
         while not self._teardown_requested.is_set():
             try:
                 await self._teardown_requested.wait()
             except asyncio.CancelledError as exc:
-                # Raise the first cancellation at the yield later, as
-                # asyncio.TaskGroup does, because the fixture's
-                # dependents still use the fixture. Do not call
-                # uncancel(): contexts that exit at the yield read the
-                # cancellation count.
-                if cancellation is None:
-                    # Hide this wait from the traceback at the yield.
-                    cancellation = exc.with_traceback(None)
-                    self.cancelled_while_held.set_result(
-                        f"Async fixture {self.name!r} was cancelled while in use. "
+                if first_cancellation is None:
+                    first_cancellation = exc
+                    self.cancelled_while_in_use.set_result(
+                        f"Async fixture {self._name!r} was cancelled while in use. "
                         "Until it is torn down, async tests and fixture setups on "
                         "its event loop are cancelled."
                     )
-        return cancellation
+        if first_cancellation is not None:
+            raise first_cancellation.with_traceback(None)
 
 
 class TaskRunner:
-    """
-    Run async tests, and fixtures in tasks of their own, on an asyncio.Runner.
-
-    The asyncio.Runner's main task runs the test, or waits for the
-    fixture, so the asyncio.Runner handles Ctrl-C as usual.
-
-    From when a held fixture is cancelled until it is torn down, the
-    runner cancels every test and fixture setup that it runs.
-    """
+    """Run async tests and fixtures until a fixture in use is cancelled."""
 
     def __init__(self, asyncio_runner: asyncio.Runner) -> None:
         self._asyncio_runner = asyncio_runner
@@ -136,59 +97,60 @@ class TaskRunner:
         context: contextvars.Context | None = None,
     ) -> _T:
         __tracebackhide__ = True
+        for fixture_task in self._live_fixtures:
+            if fixture_task.cancelled_while_in_use.done():
+                coro.close()
+                raise asyncio.CancelledError(
+                    fixture_task.cancelled_while_in_use.result()
+                )
         return self._asyncio_runner.run(
-            self._cancel_with_held_fixtures(coro), context=context
+            self._cancel_with_live_fixtures(coro), context=context
         )
 
     def start_fixture(
         self,
-        gen: AsyncGenerator[_T],
+        fixture: AbstractAsyncContextManager[_T],
         *,
-        context: contextvars.Context,
         name: str,
+        context: contextvars.Context,
     ) -> tuple[FixtureTask[_T], _T]:
         __tracebackhide__ = True
-
-        for live_fixture in self._live_fixtures:
-            if live_fixture.cancelled_while_held.done():
-                raise asyncio.CancelledError(live_fixture.cancelled_while_held.result())
-        fixture = FixtureTask(gen, loop=self.get_loop(), name=name, context=context)
-        self._live_fixtures.add(fixture)
-        fixture.task.add_done_callback(lambda _: self._live_fixtures.discard(fixture))
+        fixture_task = FixtureTask(
+            fixture, name=name, loop=self.get_loop(), context=context
+        )
+        self._live_fixtures.add(fixture_task)
+        fixture_task.task.add_done_callback(
+            lambda _: self._live_fixtures.discard(fixture_task)
+        )
         try:
-            return fixture, self.run(fixture.set_up())
+            return fixture_task, self.run(fixture_task.set_up())
         except BaseException:
-            fixture.abandon()
+            fixture_task.abandon()
             raise
 
-    def finish_fixture(self, fixture: FixtureTask[_T]) -> None:
+    def finish_fixture(self, fixture_task: FixtureTask[Any]) -> None:
         __tracebackhide__ = True
-        self._asyncio_runner.run(fixture.tear_down())
+        self._asyncio_runner.run(fixture_task.tear_down())
 
-    def close(self) -> None:
-        # Ctrl-C can arrive before pytest registers a fixture's teardown.
-        # Such a fixture would stay held, and the loop would never close.
-        for fixture in self._live_fixtures:
-            fixture.request_teardown()
+    def abandon_live_fixtures(self) -> None:
+        for fixture_task in self._live_fixtures:
+            fixture_task.abandon()
 
-    async def _cancel_with_held_fixtures(self, coro: Coroutine[Any, Any, _T]) -> _T:
-        """Await a test or fixture setup, cancelling it if a held fixture is."""
+    async def _cancel_with_live_fixtures(self, coro: Coroutine[Any, Any, _T]) -> _T:
         __tracebackhide__ = True
-        task = asyncio.current_task()
-        assert task is not None
+        current_task = asyncio.current_task()
+        assert current_task is not None
 
-        def cancel(cancelled: asyncio.Future[str]) -> None:
-            task.cancel(cancelled.result())
+        def cancel_current_task(cancellation: asyncio.Future[str]) -> None:
+            current_task.cancel(cancellation.result())
 
-        cancellations = [f.cancelled_while_held for f in self._live_fixtures]
-        for cancelled in cancellations:
-            if cancelled.done():
-                coro.close()
-                raise asyncio.CancelledError(cancelled.result())
-        for cancelled in cancellations:
-            cancelled.add_done_callback(cancel)
+        cancellations = [
+            fixture_task.cancelled_while_in_use for fixture_task in self._live_fixtures
+        ]
+        for cancellation in cancellations:
+            cancellation.add_done_callback(cancel_current_task)
         try:
             return await coro
         finally:
-            for cancelled in cancellations:
-                cancelled.remove_done_callback(cancel)
+            for cancellation in cancellations:
+                cancellation.remove_done_callback(cancel_current_task)

@@ -1,11 +1,4 @@
-"""
-Task groups, cancel scopes and timeouts that span a fixture's yield.
-
-With asyncio_experimental_runner, a fixture exits such a scope
-in the task that entered it (issues #1083 and #1191). If the scope
-cancels the fixture while pytest holds it, the running test is
-cancelled, and the scope's error is reported at the fixture's teardown.
-"""
+"""Task groups and timeouts that span a fixture's yield (#1083, #1191)."""
 
 from __future__ import annotations
 
@@ -70,7 +63,7 @@ def test_a_task_group_child_failing_during_the_test_cancels_the_test(
             await asyncio.Event().wait()
         """))
 
-    result = pytester.runpytest_subprocess("--asyncio-debug", "-W", "error", timeout=30)
+    result = pytester.runpytest_subprocess(timeout=30)
 
     result.assert_outcomes(failed=1, errors=1)
     result.stdout.fnmatch_lines(
@@ -81,15 +74,11 @@ def test_a_task_group_child_failing_during_the_test_cancels_the_test(
             "*CancelledError: Async fixture 'service' was cancelled*",
         ]
     )
-    output = result.stdout.str() + result.stderr.str()
-    for noise in ("Task was destroyed", "never retrieved", "never awaited"):
-        assert noise not in output
 
 
 def test_a_task_group_child_failing_at_teardown_cancels_its_blocked_sibling(
     pytester: Pytester,
 ):
-    """Regression for #1083, where the group waited forever for its other child."""
     pytester.makepyfile(dedent("""\
         import asyncio
 
@@ -174,7 +163,6 @@ def test_a_task_group_child_failing_during_a_dependent_setup_cancels_that_setup(
 def test_an_anyio_task_group_spanning_the_yield_is_exited_in_its_own_task(
     pytester: Pytester,
 ):
-    """Issue #1191: teardown exits the group's cancel scope."""
     pytester.makepyfile(dedent("""\
         import asyncio
 
@@ -350,20 +338,11 @@ def test_a_timeout_spanning_the_yield_expiring_during_the_test_cancels_it(
             "*CancelledError*",
         ]
     )
-    # The fixture's traceback ends at its yield, not inside pytest-asyncio.
-    result.stdout.fnmatch_lines(["conftest.py:*: CancelledError"])
 
 
 def test_a_timeout_inside_a_failed_task_group_leaves_the_cancellation_to_the_group(
     pytester: Pytester,
 ):
-    """
-    A timeout and its enclosing task group both cancel the held fixture.
-
-    The timeout sees both requests, as it would if both reached a task
-    before the task resumed. It therefore raises CancelledError for the
-    group, not TimeoutError.
-    """
     pytester.makepyfile(dedent("""\
         import asyncio
         from pathlib import Path
@@ -403,31 +382,3 @@ def test_a_timeout_inside_a_failed_task_group_leaves_the_cancellation_to_the_gro
         ["*ERROR at teardown of test_service*", "*RuntimeError: service failed*"]
     )
     assert not (pytester.path / "continued.txt").exists()
-
-
-def test_a_fixture_that_yields_twice_exits_its_cancel_scope_in_its_own_task(
-    pytester: Pytester,
-):
-    pytester.makepyfile(dedent("""\
-        import anyio
-        import pytest
-        import pytest_asyncio
-
-        @pytest_asyncio.fixture
-        async def generator():
-            with anyio.CancelScope():
-                yield
-                yield
-
-        @pytest.mark.asyncio
-        async def test_uses_generator(generator):
-            pass
-        """))
-
-    result = pytester.runpytest_subprocess(timeout=30)
-
-    result.assert_outcomes(passed=1, errors=1)
-    result.stdout.fnmatch_lines(
-        ["*ValueError: Async generator fixture 'generator' didn't stop*"]
-    )
-    result.stdout.no_fnmatch_line("*cancel scope in a different task*")

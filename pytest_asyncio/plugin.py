@@ -481,9 +481,9 @@ def _wrap_asyncgen_fixture_in_one_task(
         context = contextvars.copy_context()
         try:
             fixture_task, result = runner.start_fixture(
-                fixture_function(*args, **kwargs),
-                context=context,
+                contextlib.asynccontextmanager(fixture_function)(*args, **kwargs),
                 name=name,
+                context=context,
             )
         except asyncio.CancelledError as exc:
             raise _cancelled_fixture_error("setup", request) from exc
@@ -1083,8 +1083,11 @@ def _create_scoped_runner_fixture(scope: _ScopeName) -> Callable:
                 _set_event_loop(runner.get_loop())
             try:
                 if request.config.getini("asyncio_experimental_runner"):
-                    with contextlib.closing(TaskRunner(runner)) as task_runner:
+                    task_runner = TaskRunner(runner)
+                    try:
                         yield task_runner
+                    finally:
+                        task_runner.abandon_live_fixtures()
                 else:
                     yield runner
             except Exception as e:

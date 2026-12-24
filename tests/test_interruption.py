@@ -9,6 +9,13 @@ import pytest
 from pytest import Pytester
 
 
+@pytest.fixture(autouse=True)
+def _install_default_sigint_handler(pytester: Pytester):
+    pytester.makeconftest(
+        "import signal; signal.signal(signal.SIGINT, signal.default_int_handler)"
+    )
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Sends SIGINT with os.kill")
 def test_ctrl_c_lets_the_test_cleanup_use_its_fixtures(pytester: Pytester):
     pytester.makeini("[pytest]\nasyncio_default_fixture_loop_scope = function")
@@ -19,10 +26,6 @@ def test_ctrl_c_lets_the_test_cleanup_use_its_fixtures(pytester: Pytester):
 
         import pytest
         import pytest_asyncio
-
-        # asyncio.Runner handles SIGINT only if the default handler is
-        # installed. The process that runs pytest may ignore SIGINT.
-        signal.signal(signal.SIGINT, signal.default_int_handler)
 
         @pytest_asyncio.fixture
         async def report():
@@ -58,10 +61,6 @@ def test_ctrl_c_during_an_async_fixture_teardown_cancels_it_where_it_waits(
 
         import pytest
         import pytest_asyncio
-
-        # asyncio.Runner handles SIGINT only if the default handler is
-        # installed. The process that runs pytest may ignore SIGINT.
-        signal.signal(signal.SIGINT, signal.default_int_handler)
 
         @pytest_asyncio.fixture
         async def resource():
@@ -101,12 +100,8 @@ def test_ctrl_c_during_an_async_fixture_setup_lets_its_cleanup_use_its_parent(
         import pytest
         import pytest_asyncio
 
-        # asyncio.Runner handles SIGINT only if the default handler is
-        # installed. The process that runs pytest may ignore SIGINT.
-        signal.signal(signal.SIGINT, signal.default_int_handler)
-
-        @pytest.fixture
-        def report():
+        @pytest_asyncio.fixture
+        async def report():
             with open("report.txt", "w") as stream:
                 yield stream
 
@@ -117,7 +112,7 @@ def test_ctrl_c_during_an_async_fixture_setup_lets_its_cleanup_use_its_parent(
                 await asyncio.Event().wait()
                 yield
             finally:
-                await asyncio.sleep(0)
+                await asyncio.sleep(0.5)
                 report.write("saved during cleanup")
 
         @pytest.mark.asyncio

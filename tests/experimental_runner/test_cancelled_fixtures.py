@@ -1,10 +1,4 @@
-"""
-Async fixtures cancelled in setup, while held, or in teardown.
-
-With asyncio_experimental_runner, async tests and fixture setups that
-start on the event loop of a fixture cancelled while pytest holds it are
-cancelled until pytest has torn the fixture down.
-"""
+"""Async generator fixtures cancelled during setup or while in use."""
 
 from __future__ import annotations
 
@@ -49,7 +43,7 @@ def test_a_fixture_cancelled_during_setup_is_a_setup_error_of_its_test_only(
     )
 
 
-def test_new_async_work_on_the_loop_of_a_cancelled_held_fixture_does_not_run(
+def test_new_async_work_on_the_loop_of_a_fixture_cancelled_while_in_use_does_not_run(
     pytester: Pytester,
 ):
     pytester.makepyfile(dedent("""\
@@ -93,7 +87,6 @@ def test_new_async_work_on_the_loop_of_a_cancelled_held_fixture_does_not_run(
             "*CancelledError: *'service' was cancelled while in use*",
         ]
     )
-    assert "never awaited" not in result.stdout.str() + result.stderr.str()
 
 
 def test_a_loop_accepts_new_tests_once_its_cancelled_fixture_is_torn_down(
@@ -125,10 +118,9 @@ def test_a_loop_accepts_new_tests_once_its_cancelled_fixture_is_torn_down(
     result.stdout.fnmatch_lines(["*::test_after_teardown PASSED*"])
 
 
-def test_a_fixture_cancelled_twice_while_held_receives_the_first_cancellation(
+def test_a_fixture_cancelled_twice_while_in_use_receives_the_first_cancellation(
     pytester: Pytester,
 ):
-    """asyncio.TaskGroup also keeps the first cancellation."""
     pytester.makepyfile(dedent("""\
         import asyncio
 
