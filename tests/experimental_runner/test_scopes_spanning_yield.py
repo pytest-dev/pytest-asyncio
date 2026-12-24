@@ -1,0 +1,385 @@
+"""Task groups and timeouts that span a fixture's yield (#1083, #1191)."""
+
+from __future__ import annotations
+
+import sys
+from textwrap import dedent
+
+import pytest
+from pytest import Pytester
+
+_EAGER_TASK_LOOP = """\
+import asyncio
+
+def eager_task_loop():
+    loop = asyncio.new_event_loop()
+    loop.set_task_factory(asyncio.eager_task_factory)
+    return loop
+
+def pytest_asyncio_loop_factories(config, item):
+    return {"eager_task_loop": eager_task_loop}
+"""
+
+
+@pytest.mark.parametrize(
+    "conftest",
+    [
+        pytest.param("", id="default loop"),
+        pytest.param(
+            _EAGER_TASK_LOOP,
+            id="eager tasks",
+            marks=pytest.mark.skipif(
+                sys.version_info < (3, 12),
+                reason="asyncio.eager_task_factory requires Python 3.12",
+            ),
+        ),
+    ],
+)
+def test_a_task_group_child_failing_during_the_test_cancels_the_test(
+    pytester: Pytester, conftest: str
+):
+    pytester.makeconftest(conftest)
+    pytester.makepyfile(dedent("""\
+        import asyncio
+
+        import pytest
+        import pytest_asyncio
+
+        @pytest_asyncio.fixture
+        async def service():
+            failure = asyncio.Event()
+
+            async def fail():
+                await failure.wait()
+                raise RuntimeError("background service failed")
+
+            async with asyncio.TaskGroup() as group:
+                group.create_task(fail())
+                yield failure
+
+        @pytest.mark.asyncio
+        async def test_uses_service(service):
+            service.set()
+            await asyncio.Event().wait()
+        """))
+
+    result = pytester.runpytest_subprocess(timeout=30)
+
+    result.assert_outcomes(failed=1, errors=1)
+    result.stdout.fnmatch_lines(
+        [
+            "*ERROR at teardown of test_uses_service*",
+            "*RuntimeError: background service failed*",
+            "*_ test_uses_service _*",
+            "*CancelledError: Async fixture 'service' was cancelled*",
+        ]
+    )
+
+
+def test_a_task_group_child_failing_at_teardown_cancels_its_blocked_sibling(
+    pytester: Pytester,
+):
+    pytester.makepyfile(dedent("""\
+        import asyncio
+
+        import pytest
+        import pytest_asyncio
+
+        @pytest_asyncio.fixture
+        async def service():
+            teardown = asyncio.Event()
+
+            async def fail():
+                await teardown.wait()
+                raise RuntimeError("background service failed")
+
+            async with asyncio.TaskGroup() as group:
+                group.create_task(asyncio.Event().wait())
+                group.create_task(fail())
+                yield
+                teardown.set()
+
+        @pytest.mark.asyncio
+        async def test_uses_service(service):
+            pass
+        """))
+
+    result = pytester.runpytest_subprocess(timeout=30)
+
+    result.assert_outcomes(passed=1, errors=1)
+    result.stdout.fnmatch_lines(
+        [
+            "*ERROR at teardown of test_uses_service*",
+            "*RuntimeError: background service failed*",
+        ]
+    )
+
+
+def test_a_task_group_child_failing_during_a_dependent_setup_cancels_that_setup(
+    pytester: Pytester,
+):
+    pytester.makepyfile(dedent("""\
+        import asyncio
+
+        import pytest
+        import pytest_asyncio
+
+        @pytest_asyncio.fixture
+        async def service():
+            failure = asyncio.Event()
+
+            async def fail():
+                await failure.wait()
+                raise RuntimeError("background service failed")
+
+            async with asyncio.TaskGroup() as group:
+                group.create_task(fail())
+                yield failure
+
+        @pytest_asyncio.fixture
+        async def dependent(service):
+            service.set()
+            await asyncio.Event().wait()
+            yield
+
+        @pytest.mark.asyncio
+        async def test_uses_dependent(dependent):
+            pass
+        """))
+
+    result = pytester.runpytest_subprocess(timeout=30)
+
+    result.assert_outcomes(errors=2)
+    result.stdout.fnmatch_lines(
+        [
+            "*ERROR at setup of test_uses_dependent*",
+            "*PytestAsyncioError: *'dependent' was cancelled*",
+            "*ERROR at teardown of test_uses_dependent*",
+            "*RuntimeError: background service failed*",
+        ]
+    )
+
+
+def test_an_anyio_task_group_spanning_the_yield_is_exited_in_its_own_task(
+    pytester: Pytester,
+):
+    pytester.makepyfile(dedent("""\
+        import asyncio
+
+        import anyio
+        import pytest
+        import pytest_asyncio
+
+        @pytest_asyncio.fixture
+        async def service():
+            async with anyio.create_task_group() as group:
+                group.start_soon(asyncio.Event().wait)
+                yield
+                group.cancel_scope.cancel()
+
+        @pytest.mark.asyncio
+        async def test_uses_service(service):
+            await asyncio.sleep(0)
+        """))
+
+    result = pytester.runpytest_subprocess(timeout=30)
+
+    result.assert_outcomes(passed=1)
+
+
+_ASYNCIO_TASK_GROUP_PARENT = """\
+import asyncio
+
+import pytest_asyncio
+
+@pytest_asyncio.fixture
+async def parent():
+    failure = asyncio.Event()
+
+    async def fail():
+        await failure.wait()
+        raise RuntimeError("background task failed")
+
+    try:
+        async with asyncio.TaskGroup() as group:
+            group.create_task(fail())
+            yield failure
+            print("parent continued after the yield")
+    finally:
+        print("parent torn down")
+"""
+
+_ANYIO_TASK_GROUP_PARENT = """\
+import anyio
+import pytest_asyncio
+
+@pytest_asyncio.fixture
+async def parent():
+    failure = anyio.Event()
+
+    async def fail():
+        await failure.wait()
+        raise RuntimeError("background task failed")
+
+    try:
+        async with anyio.create_task_group() as group:
+            group.start_soon(fail)
+            yield failure
+            print("parent continued after the yield")
+    finally:
+        print("parent torn down")
+"""
+
+
+@pytest.mark.parametrize(
+    "conftest",
+    [
+        pytest.param(_ASYNCIO_TASK_GROUP_PARENT, id="asyncio task group"),
+        pytest.param(_ANYIO_TASK_GROUP_PARENT, id="anyio task group"),
+    ],
+)
+def test_a_cancelled_fixture_stays_set_up_until_its_dependents_are_torn_down(
+    pytester: Pytester, conftest: str
+):
+    pytester.makeconftest(conftest)
+    pytester.makepyfile(dedent("""\
+        import asyncio
+
+        import pytest
+        import pytest_asyncio
+
+        @pytest_asyncio.fixture
+        async def dependent(parent):
+            yield
+            await asyncio.sleep(0)
+            print("dependent torn down")
+
+        @pytest.mark.asyncio
+        async def test_uses_dependent(parent, dependent):
+            parent.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0)
+                print("test cleaned up")
+        """))
+
+    result = pytester.runpytest_subprocess("-s", timeout=30)
+
+    result.assert_outcomes(failed=1, errors=1)
+    result.stdout.fnmatch_lines(
+        ["*test cleaned up", "*dependent torn down", "*parent torn down"]
+    )
+    result.stdout.no_fnmatch_line("*parent continued after the yield")
+    result.stdout.fnmatch_lines(
+        [
+            "*ERROR at teardown of test_uses_dependent*",
+            "*RuntimeError: background task failed*",
+        ]
+    )
+
+
+_ASYNCIO_TIMEOUT = """\
+import asyncio
+
+import pytest_asyncio
+
+@pytest_asyncio.fixture
+async def expire():
+    async with asyncio.timeout(None) as timeout:
+        yield lambda: timeout.reschedule(asyncio.get_running_loop().time())
+"""
+
+_ANYIO_TIMEOUT = """\
+import anyio
+import pytest_asyncio
+
+@pytest_asyncio.fixture
+async def expire():
+    with anyio.fail_after(None) as scope:
+
+        def expire_now():
+            scope.deadline = anyio.current_time()
+
+        yield expire_now
+"""
+
+
+@pytest.mark.parametrize(
+    "conftest",
+    [
+        pytest.param(_ASYNCIO_TIMEOUT, id="asyncio.timeout"),
+        pytest.param(_ANYIO_TIMEOUT, id="anyio.fail_after"),
+    ],
+)
+def test_a_timeout_spanning_the_yield_expiring_during_the_test_cancels_it(
+    pytester: Pytester, conftest: str
+):
+    pytester.makeconftest(conftest)
+    pytester.makepyfile(dedent("""\
+        import asyncio
+
+        import pytest
+
+        @pytest.mark.asyncio
+        async def test_times_out(expire):
+            expire()
+            await asyncio.Event().wait()
+        """))
+
+    result = pytester.runpytest_subprocess(timeout=30)
+
+    result.assert_outcomes(failed=1, errors=1)
+    result.stdout.fnmatch_lines(
+        [
+            "*ERROR at teardown of test_times_out*",
+            "conftest.py:*: CancelledError",
+            "*TimeoutError*",
+            "*_ test_times_out _*",
+            "*CancelledError*",
+        ]
+    )
+
+
+def test_a_timeout_inside_a_failed_task_group_leaves_the_cancellation_to_the_group(
+    pytester: Pytester,
+):
+    pytester.makepyfile(dedent("""\
+        import asyncio
+        from pathlib import Path
+
+        import pytest
+        import pytest_asyncio
+
+        @pytest_asyncio.fixture
+        async def service():
+            failure = asyncio.Event()
+
+            async def fail():
+                await failure.wait()
+                raise RuntimeError("service failed")
+
+            async with asyncio.TaskGroup() as group:
+                group.create_task(fail())
+                try:
+                    async with asyncio.timeout(None) as deadline:
+                        yield deadline, failure
+                except TimeoutError:
+                    await asyncio.sleep(0)
+                    Path("continued.txt").write_text("group cancellation lost")
+
+        @pytest.mark.asyncio
+        async def test_service(service):
+            deadline, failure = service
+            deadline.reschedule(asyncio.get_running_loop().time())
+            failure.set()
+            await asyncio.Event().wait()
+        """))
+
+    result = pytester.runpytest_subprocess(timeout=30)
+
+    result.assert_outcomes(failed=1, errors=1)
+    result.stdout.fnmatch_lines(
+        ["*ERROR at teardown of test_service*", "*RuntimeError: service failed*"]
+    )
+    assert not (pytester.path / "continued.txt").exists()

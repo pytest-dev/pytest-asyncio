@@ -53,6 +53,8 @@ from pytest import (
     PytestPluginManager,
 )
 
+from ._runner import TaskRunner
+
 _ScopeName = Literal["session", "package", "module", "class", "function"]
 _R = TypeVar("_R", bound=Awaitable | AsyncIterable | AsyncIterator)
 _P = ParamSpec("_P")
@@ -117,6 +119,13 @@ def pytest_addoption(parser: Parser, pluginmanager: PytestPluginManager) -> None
         help="enable asyncio debug mode for the default event loop",
         type="bool",
         default="false",
+    )
+    parser.addini(
+        "asyncio_experimental_runner",
+        help="run each async generator fixture in a task of its own, from setup to "
+        "teardown (experimental)",
+        type="bool",
+        default=False,
     )
     parser.addini(
         "asyncio_default_fixture_loop_scope",
@@ -312,17 +321,26 @@ def pytest_report_header(config: Config) -> list[str]:
         f"asyncio_default_fixture_loop_scope={default_fixture_loop_scope}",
         f"asyncio_default_test_loop_scope={default_test_loop_scope}",
     ]
+    if config.getini("asyncio_experimental_runner"):
+        header.append("asyncio_experimental_runner=True")
     return [
         "asyncio: " + ", ".join(header),
     ]
 
 
 def _fixture_synchronizer(
-    fixturedef: FixtureDef, runner: Runner, request: FixtureRequest
+    fixturedef: FixtureDef, runner: Runner | TaskRunner, request: FixtureRequest
 ) -> Callable:
     """Returns a synchronous function evaluating the specified fixture."""
     fixture_function = resolve_fixture_function(fixturedef, request)
     if inspect.isasyncgenfunction(fixturedef.func):
+        if isinstance(runner, TaskRunner):
+            return _wrap_asyncgen_fixture_in_one_task(
+                fixture_function,  # type: ignore[arg-type]
+                runner,
+                request,
+                fixturedef.argname,
+            )
         return _wrap_asyncgen_fixture(fixture_function, runner, request)  # type: ignore[arg-type]
     elif inspect.iscoroutinefunction(fixturedef.func):
         return _wrap_async_fixture(fixture_function, runner, request)  # type: ignore[arg-type]
@@ -340,7 +358,7 @@ def _wrap_syncgen_fixture(
     fixture_function: Callable[
         SyncGenFixtureParams, Generator[SyncGenFixtureYieldType]
     ],
-    runner: Runner,
+    runner: Runner | TaskRunner,
 ) -> Callable[SyncGenFixtureParams, Generator[SyncGenFixtureYieldType]]:
     @functools.wraps(fixture_function)
     def _syncgen_fixture_wrapper(
@@ -359,7 +377,7 @@ SyncFixtureReturnType = TypeVar("SyncFixtureReturnType")
 
 def _wrap_sync_fixture(
     fixture_function: Callable[SyncFixtureParams, SyncFixtureReturnType],
-    runner: Runner,
+    runner: Runner | TaskRunner,
 ) -> Callable[SyncFixtureParams, SyncFixtureReturnType]:
     @functools.wraps(fixture_function)
     def _sync_fixture_wrapper(
@@ -446,6 +464,48 @@ def _wrap_asyncgen_fixture(
     return _asyncgen_fixture_wrapper
 
 
+def _wrap_asyncgen_fixture_in_one_task(
+    fixture_function: Callable[
+        AsyncGenFixtureParams, AsyncGeneratorType[AsyncGenFixtureYieldType, None]
+    ],
+    runner: TaskRunner,
+    request: FixtureRequest,
+    name: str,
+) -> Callable[AsyncGenFixtureParams, AsyncGenFixtureYieldType]:
+    @functools.wraps(fixture_function)
+    def _asyncgen_fixture_wrapper(
+        *args: AsyncGenFixtureParams.args,
+        **kwargs: AsyncGenFixtureParams.kwargs,
+    ) -> AsyncGenFixtureYieldType:
+        __tracebackhide__ = True
+        context = contextvars.copy_context()
+        try:
+            fixture_task, result = runner.start_fixture(
+                contextlib.asynccontextmanager(fixture_function)(*args, **kwargs),
+                name=name,
+                context=context,
+            )
+        except asyncio.CancelledError as exc:
+            raise _cancelled_fixture_error("setup", request) from exc
+
+        reset_contextvars = _apply_contextvar_changes(context)
+
+        def finalizer() -> None:
+            __tracebackhide__ = True
+            try:
+                runner.finish_fixture(fixture_task)
+            except asyncio.CancelledError as exc:
+                raise _cancelled_fixture_error("teardown", request) from exc
+            finally:
+                if reset_contextvars is not None:
+                    reset_contextvars()
+
+        request.addfinalizer(finalizer)
+        return result
+
+    return _asyncgen_fixture_wrapper
+
+
 AsyncFixtureParams = ParamSpec("AsyncFixtureParams")
 AsyncFixtureReturnType = TypeVar("AsyncFixtureReturnType")
 
@@ -454,7 +514,7 @@ def _wrap_async_fixture(
     fixture_function: Callable[
         AsyncFixtureParams, CoroutineType[Any, Any, AsyncFixtureReturnType]
     ],
-    runner: Runner,
+    runner: Runner | TaskRunner,
     request: FixtureRequest,
 ) -> Callable[AsyncFixtureParams, AsyncFixtureReturnType]:
     @functools.wraps(fixture_function)
@@ -895,7 +955,7 @@ def pytest_pyfunc_call(pyfuncitem: Function) -> object | None:
 
 def _synchronize_coroutine(
     func: Callable[..., CoroutineType],
-    runner: asyncio.Runner,
+    runner: asyncio.Runner | TaskRunner,
     context: contextvars.Context,
 ):
     """
@@ -1012,7 +1072,7 @@ def _create_scoped_runner_fixture(scope: _ScopeName) -> Callable:
     def _scoped_runner(
         _asyncio_loop_factory,
         request: FixtureRequest,
-    ) -> Iterator[Runner]:
+    ) -> Iterator[Runner | TaskRunner]:
         debug_mode = _get_asyncio_debug(request.config)
         with _restore_event_loop_policy():
             runner = Runner(
@@ -1022,7 +1082,14 @@ def _create_scoped_runner_fixture(scope: _ScopeName) -> Callable:
             if _asyncio_loop_factory is not None:
                 _set_event_loop(runner.get_loop())
             try:
-                yield runner
+                if request.config.getini("asyncio_experimental_runner"):
+                    task_runner = TaskRunner(runner)
+                    try:
+                        yield task_runner
+                    finally:
+                        task_runner.abandon_live_fixtures()
+                else:
+                    yield runner
             except Exception as e:
                 runner.__exit__(type(e), e, e.__traceback__)
             else:
