@@ -1,4 +1,4 @@
-"""Run each async generator fixture in one task, so timeouts can span its yield."""
+"""Run each fixture in one task, so task groups and timeouts can span its yield."""
 
 from __future__ import annotations
 
@@ -81,7 +81,7 @@ class FixtureTask(Generic[_T]):
 
 
 class TaskRunner:
-    """Run async tests and fixtures until a fixture in use is cancelled."""
+    """Cancel async tests and fixture setups while a cancelled fixture is in use."""
 
     def __init__(self, asyncio_runner: asyncio.Runner) -> None:
         self._asyncio_runner = asyncio_runner

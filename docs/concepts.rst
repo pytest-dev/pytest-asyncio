@@ -131,7 +131,7 @@ While tests use a fixture, its task is waiting at ``yield``, so the error would 
 But the test and other fixtures are still using the fixture's value, and cleaning the fixture up immediately would close resources they depend on.
 So pytest-asyncio handles the cancellation in two steps:
 
-* It cancels the async test or fixture setup that is running, just as the task group or timeout would cancel code inside it.
+* It cancels the async test or fixture setup that is running, just as the task group or timeout would cancel code inside it, and any that start before the fixture is torn down.
 * It raises the cancellation at the fixture's ``yield`` later, when pytest tears the fixture down, after the fixtures that depend on it.
   Context managers and ``finally`` blocks run, but other statements after ``yield`` are skipped unless the fixture handles the cancellation.
   The task group's or timeout's error is reported as an error at the fixture's teardown.

@@ -333,6 +333,7 @@ def test_a_timeout_spanning_the_yield_expiring_during_the_test_cancels_it(
     result.stdout.fnmatch_lines(
         [
             "*ERROR at teardown of test_times_out*",
+            "conftest.py:*: CancelledError",
             "*TimeoutError*",
             "*_ test_times_out _*",
             "*CancelledError*",

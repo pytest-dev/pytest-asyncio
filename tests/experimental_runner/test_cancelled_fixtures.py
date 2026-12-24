@@ -118,6 +118,45 @@ def test_a_loop_accepts_new_tests_once_its_cancelled_fixture_is_torn_down(
     result.stdout.fnmatch_lines(["*::test_after_teardown PASSED*"])
 
 
+def test_a_fixture_timeout_stops_a_test_stuck_in_cleanup_after_another_cancellation(
+    pytester: Pytester,
+):
+    pytester.makepyfile(dedent("""\
+        import asyncio
+
+        import pytest
+        import pytest_asyncio
+
+        @pytest_asyncio.fixture
+        async def deadline():
+            async with asyncio.timeout(None) as timeout:
+                yield timeout
+
+        @pytest_asyncio.fixture
+        async def service():
+            yield asyncio.current_task()
+
+        @pytest.mark.asyncio
+        async def test_stuck_in_cleanup(deadline, service):
+            service.cancel()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                deadline.reschedule(asyncio.get_running_loop().time())
+                await asyncio.Event().wait()
+        """))
+
+    result = pytester.runpytest_subprocess(timeout=30)
+
+    result.assert_outcomes(failed=1, errors=1)
+    result.stdout.fnmatch_lines(
+        [
+            "*_ test_stuck_in_cleanup _*",
+            "*CancelledError: *'deadline' was cancelled while in use*",
+        ]
+    )
+
+
 def test_a_fixture_cancelled_twice_while_in_use_receives_the_first_cancellation(
     pytester: Pytester,
 ):
