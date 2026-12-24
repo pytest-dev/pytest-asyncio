@@ -1,0 +1,4 @@
+Added the ``--asyncio-warn-on-pending-tasks`` CLI option, ``asyncio_warn_on_pending_tasks``
+configuration option, and ``pytest_asyncio.PendingTaskWarning`` warning class to detect
+unfinished asyncio tasks after test, fixture, or event loop teardown and attribute them to
+the responsible test or fixture.
