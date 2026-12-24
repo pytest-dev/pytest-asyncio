@@ -140,9 +140,11 @@ class TaskRunner:
         __tracebackhide__ = True
         current_task = asyncio.current_task()
         assert current_task is not None
+        cancelled_by: list[asyncio.Future[str]] = []
 
         def cancel_current_task(cancellation: asyncio.Future[str]) -> None:
             current_task.cancel(cancellation.result())
+            cancelled_by.append(cancellation)
 
         cancellations = [
             fixture_task.cancelled_while_in_use for fixture_task in self._live_fixtures
@@ -154,3 +156,5 @@ class TaskRunner:
         finally:
             for cancellation in cancellations:
                 cancellation.remove_done_callback(cancel_current_task)
+            for _ in cancelled_by:
+                current_task.uncancel()

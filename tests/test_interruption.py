@@ -124,3 +124,39 @@ def test_ctrl_c_during_an_async_fixture_setup_lets_its_cleanup_use_its_parent(
 
     assert result.ret == pytest.ExitCode.INTERRUPTED
     assert (pytester.path / "report.txt").read_text() == "saved during cleanup"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Sends SIGINT with os.kill")
+def test_ctrl_c_while_a_cancelled_fixture_cancels_the_test_stops_the_session(
+    pytester: Pytester,
+):
+    pytester.makeini("""
+        [pytest]
+        asyncio_experimental_runner = true
+        asyncio_default_fixture_loop_scope = function
+    """)
+    pytester.makepyfile(dedent("""\
+        import asyncio
+        import os
+        import signal
+
+        import pytest
+        import pytest_asyncio
+
+        @pytest_asyncio.fixture
+        async def service():
+            yield asyncio.current_task()
+
+        @pytest.mark.asyncio
+        async def test_interrupted(service):
+            service.cancel()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                os.kill(os.getpid(), signal.SIGINT)
+                await asyncio.Event().wait()
+        """))
+
+    result = pytester.runpytest_subprocess("--asyncio-mode=strict", timeout=30)
+
+    result.stdout.fnmatch_lines(["*! KeyboardInterrupt !*"])
