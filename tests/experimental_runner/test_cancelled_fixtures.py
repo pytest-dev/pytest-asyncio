@@ -64,7 +64,7 @@ def test_new_async_work_on_the_loop_of_a_cancelled_held_fixture_does_not_run(
 
         @pytest_asyncio.fixture(loop_scope="module")
         async def new_fixture():
-            pytest.fail("the setup should not have run")
+            print("new fixture ran")
             yield
 
         @pytest.mark.asyncio(loop_scope="module")
@@ -81,9 +81,10 @@ def test_new_async_work_on_the_loop_of_a_cancelled_held_fixture_does_not_run(
             pass
         """))
 
-    result = pytester.runpytest_subprocess(timeout=30)
+    result = pytester.runpytest_subprocess("-s", timeout=30)
 
     result.assert_outcomes(failed=2, errors=2)
+    result.stdout.no_fnmatch_line("*new fixture ran")
     result.stdout.fnmatch_lines(
         [
             "*ERROR at setup of test_uses_new_fixture*",
@@ -155,3 +156,63 @@ def test_a_fixture_cancelled_twice_while_held_receives_the_first_cancellation(
 
     result.assert_outcomes(passed=1, errors=1)
     result.stdout.fnmatch_lines(["*CancelledError: first"])
+
+
+def test_a_fixture_that_yields_as_its_parent_is_cancelled_runs_its_teardown(
+    pytester: Pytester,
+):
+    pytester.makepyfile(dedent("""\
+        import asyncio
+
+        import pytest
+        import pytest_asyncio
+
+        @pytest_asyncio.fixture
+        async def parent():
+            yield asyncio.current_task()
+
+        @pytest_asyncio.fixture
+        async def resource(parent):
+            asyncio.get_running_loop().call_soon(parent.cancel)
+            await asyncio.sleep(0)
+            yield
+            print("resource closed")
+
+        @pytest.mark.asyncio
+        async def test_uses_resource(resource):
+            pass
+        """))
+
+    result = pytester.runpytest_subprocess("-s", timeout=30)
+
+    result.stdout.fnmatch_lines("*resource closed*")
+
+
+def test_a_fixture_whose_setup_was_interrupted_does_not_cancel_later_tests(
+    pytester: Pytester,
+):
+    pytester.makepyfile(dedent("""\
+        import asyncio
+
+        import pytest
+        import pytest_asyncio
+
+        pytestmark = pytest.mark.asyncio(loop_scope="module")
+
+        @pytest_asyncio.fixture(loop_scope="module")
+        async def resource():
+            async with asyncio.timeout(0.05):
+                asyncio.get_running_loop().stop()
+                await asyncio.sleep(0)
+                yield
+
+        async def test_uses_resource(resource):
+            pass
+
+        async def test_next():
+            await asyncio.sleep(0.1)
+        """))
+
+    result = pytester.runpytest_subprocess(timeout=30)
+
+    result.assert_outcomes(passed=1, errors=1)

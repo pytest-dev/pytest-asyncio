@@ -31,10 +31,10 @@ class FixtureTask(Generic[_T]):
         self,
         gen: AsyncGenerator[_T],
         *,
+        loop: asyncio.AbstractEventLoop,
         name: str,
         context: contextvars.Context,
     ) -> None:
-        loop = asyncio.get_running_loop()
         self.name = name
         self.cancelled_while_held: asyncio.Future[str] = loop.create_future()
         self._gen = gen
@@ -48,12 +48,7 @@ class FixtureTask(Generic[_T]):
         try:
             await asyncio.wait(ended_or_yielded, return_when=asyncio.FIRST_COMPLETED)
         except asyncio.CancelledError:
-            # Pytest never receives this fixture, so do not hold it.
-            self.request_teardown()
-            # Runner.close() cancels both tasks. Cancelling the fixture's
-            # task again would cut its cleanup short.
-            if not self.task.cancelling():
-                self.task.cancel()
+            self.abandon()
             await self.task
             raise
         if not self._yielded.done():
@@ -62,6 +57,14 @@ class FixtureTask(Generic[_T]):
 
     def request_teardown(self) -> None:
         self._teardown_requested.set()
+
+    def abandon(self) -> None:
+        """End a fixture that pytest never receives."""
+        # A fixture that has yielded needs its normal teardown. One already
+        # asked to end may be cleaning up, which a cancellation would cut short.
+        if not self._yielded.done() and not self._teardown_requested.is_set():
+            self.task.cancel()
+        self.request_teardown()
 
     async def tear_down(self) -> None:
         __tracebackhide__ = True
@@ -146,16 +149,17 @@ class TaskRunner:
     ) -> tuple[FixtureTask[_T], _T]:
         __tracebackhide__ = True
 
-        async def start() -> tuple[FixtureTask[_T], _T]:
-            __tracebackhide__ = True
-            fixture = FixtureTask(gen, name=name, context=context)
-            self._live_fixtures.add(fixture)
-            fixture.task.add_done_callback(
-                lambda _: self._live_fixtures.discard(fixture)
-            )
-            return fixture, await fixture.set_up()
-
-        return self.run(start())
+        for live_fixture in self._live_fixtures:
+            if live_fixture.cancelled_while_held.done():
+                raise asyncio.CancelledError(live_fixture.cancelled_while_held.result())
+        fixture = FixtureTask(gen, loop=self.get_loop(), name=name, context=context)
+        self._live_fixtures.add(fixture)
+        fixture.task.add_done_callback(lambda _: self._live_fixtures.discard(fixture))
+        try:
+            return fixture, self.run(fixture.set_up())
+        except BaseException:
+            fixture.abandon()
+            raise
 
     def finish_fixture(self, fixture: FixtureTask[_T]) -> None:
         __tracebackhide__ = True
