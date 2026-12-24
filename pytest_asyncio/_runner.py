@@ -50,7 +50,10 @@ class FixtureTask(Generic[_T]):
         except asyncio.CancelledError:
             # Pytest never receives this fixture, so do not hold it.
             self.request_teardown()
-            self.task.cancel()
+            # Runner.close() cancels both tasks. Cancelling the fixture's
+            # task again would cut its cleanup short.
+            if not self.task.cancelling():
+                self.task.cancel()
             await self.task
             raise
         if not self._yielded.done():
