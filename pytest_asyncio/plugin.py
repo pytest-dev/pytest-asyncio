@@ -485,8 +485,8 @@ def _wrap_asyncgen_fixture_in_one_task(
                 context=context,
                 name=name,
             )
-        except asyncio.CancelledError as e:
-            raise _cancelled_fixture_error("setup", request) from e
+        except asyncio.CancelledError as exc:
+            raise _cancelled_fixture_error("setup", request) from exc
 
         reset_contextvars = _apply_contextvar_changes(context)
 
@@ -494,8 +494,8 @@ def _wrap_asyncgen_fixture_in_one_task(
             __tracebackhide__ = True
             try:
                 runner.finish_fixture(fixture_task)
-            except asyncio.CancelledError as e:
-                raise _cancelled_fixture_error("teardown", request) from e
+            except asyncio.CancelledError as exc:
+                raise _cancelled_fixture_error("teardown", request) from exc
             finally:
                 if reset_contextvars is not None:
                     reset_contextvars()
