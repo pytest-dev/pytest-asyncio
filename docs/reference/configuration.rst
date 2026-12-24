@@ -82,20 +82,16 @@ Cancellation and cleanup
 A fixture can be cancelled while in use, for example when a background task in its task group fails or its timeout expires.
 Then:
 
-* The async test or fixture setup running on the fixture's event loop, if any, is cancelled.
+* Until the fixture is torn down, async tests and fixture setups on its event loop are cancelled: the one that is running, if any, and any that start later.
 * The fixture's own cleanup waits until pytest tears it down, after its dependents, in pytest's usual order.
   The cancellation is then raised at its ``yield``.
-* Until then, new async tests and fixture setups on the fixture's event loop fail with an error that names the fixture.
-  This affects the remaining async tests in the fixture's scope that run on that event loop.
-
-When an exception interrupts the event loop, for example Ctrl-C or an exception raised by a signal handler, pytest-asyncio cancels the running async test or fixture and waits for its cleanup while the fixtures it uses are still available.
-Without this option, only Ctrl-C is handled this way.
 
 .. _configuration/asyncio_experimental_runner/limitations:
 
 Limitations
 -----------
 
-Cancelling a task that pytest-asyncio uses, for example by cancelling every task in ``asyncio.all_tasks()``, can fail a test or fixture, cut its cleanup short, or make code that then waits for that task hang.
+Cancelling every task in ``asyncio.all_tasks()`` also cancels the fixtures in use.
+Code that then waits for those tasks hangs, because they finish only when pytest tears the fixtures down.
 
 If a fixture's AnyIO cancel scope is cancelled while the fixture is in use, the fixture uses extra CPU until pytest tears it down, for example while its dependents clean up.

@@ -1083,11 +1083,8 @@ def _create_scoped_runner_fixture(scope: _ScopeName) -> Callable:
                 _set_event_loop(runner.get_loop())
             try:
                 if request.config.getini("asyncio_experimental_runner"):
-                    task_runner = TaskRunner(runner)
-                    try:
+                    with contextlib.closing(TaskRunner(runner)) as task_runner:
                         yield task_runner
-                    finally:
-                        task_runner.prepare_loop_close()
                 else:
                     yield runner
             except Exception as e:

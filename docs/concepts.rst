@@ -137,6 +137,5 @@ So pytest-asyncio handles the cancellation in two steps:
   The task group's or timeout's error is reported as an error at the fixture's teardown.
 
 In the example, a test that takes longer than a second is cancelled, and pytest reports the timeout's ``TimeoutError`` at the fixture's teardown.
-By default, the timeout has no effect: a slow test passes, and a test that waits for something that never happens hangs.
 
 The :ref:`option's reference <configuration/asyncio_experimental_runner>` gives the exact rules and limitations.

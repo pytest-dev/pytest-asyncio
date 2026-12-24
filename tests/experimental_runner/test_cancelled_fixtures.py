@@ -1,9 +1,9 @@
 """
 Async fixtures cancelled in setup, while held, or in teardown.
 
-With asyncio_experimental_runner, a fixture cancelled while
-pytest holds it makes its event loop refuse new async tests and fixture
-setups until pytest has torn it down.
+With asyncio_experimental_runner, async tests and fixture setups that
+start on the event loop of a fixture cancelled while pytest holds it are
+cancelled until pytest has torn the fixture down.
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ def test_a_fixture_cancelled_during_setup_is_a_setup_error_of_its_test_only(
     )
 
 
-def test_new_async_work_on_the_loop_of_a_cancelled_held_fixture_is_refused(
+def test_new_async_work_on_the_loop_of_a_cancelled_held_fixture_does_not_run(
     pytester: Pytester,
 ):
     pytester.makepyfile(dedent("""\
@@ -87,7 +87,7 @@ def test_new_async_work_on_the_loop_of_a_cancelled_held_fixture_is_refused(
 
         @pytest_asyncio.fixture(loop_scope="module")
         async def new_fixture():
-            pytest.fail("the loop should have refused this setup")
+            pytest.fail("the setup should not have run")
             yield
 
         @pytest.mark.asyncio(loop_scope="module")
@@ -96,11 +96,11 @@ def test_new_async_work_on_the_loop_of_a_cancelled_held_fixture_is_refused(
             await asyncio.Event().wait()
 
         @pytest.mark.asyncio(loop_scope="module")
-        async def test_refused():
-            pytest.fail("the loop should have refused this test")
+        async def test_new():
+            pytest.fail("the test should not have run")
 
         @pytest.mark.asyncio(loop_scope="module")
-        async def test_refused_setup(new_fixture):
+        async def test_uses_new_fixture(new_fixture):
             pass
         """))
 
@@ -109,10 +109,10 @@ def test_new_async_work_on_the_loop_of_a_cancelled_held_fixture_is_refused(
     result.assert_outcomes(failed=2, errors=2)
     result.stdout.fnmatch_lines(
         [
-            "*ERROR at setup of test_refused_setup*",
-            "*RuntimeError: *'service' was cancelled while waiting for teardown*",
-            "*_ test_refused _*",
-            "*RuntimeError: *'service' was cancelled while waiting for teardown*",
+            "*ERROR at setup of test_uses_new_fixture*",
+            "*CancelledError: *'service' was cancelled while in use*",
+            "*_ test_new _*",
+            "*CancelledError: *'service' was cancelled while in use*",
         ]
     )
     assert "never awaited" not in result.stdout.str() + result.stderr.str()
