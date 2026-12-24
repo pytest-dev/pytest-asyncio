@@ -62,7 +62,6 @@ test = [
   "anyio>=4",
   "coverage[toml]>=7.10",
   "hypothesis>=5.7.1",
-  "pytest-timeout>=2.3",
 ]
 docs = [
   "sphinx>=5.3",

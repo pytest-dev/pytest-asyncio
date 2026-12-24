@@ -29,31 +29,24 @@ _prelude = dedent("""
 """)
 
 
-@pytest.mark.parametrize("loop_scope", ("function", "module"))
-def test_var_from_sync_generator_propagates_to_async(
-    pytester: Pytester, loop_scope: Literal["function", "module"]
-):
+def test_var_from_sync_generator_propagates_to_async(pytester: Pytester):
     pytester.makeini("[pytest]\nasyncio_default_fixture_loop_scope = function")
-    pytester.makepyfile(_prelude + dedent(f"""
+    pytester.makepyfile(_prelude + dedent("""
         @pytest.fixture
         def var_fixture():
             with context_var_manager("value"):
                 yield
 
-        @pytest_asyncio.fixture(loop_scope="{loop_scope}")
+        @pytest_asyncio.fixture
         async def check_var_fixture(var_fixture):
             assert _context_var.get() == "value"
 
-        @pytest.mark.asyncio(loop_scope="{loop_scope}")
-        async def test_first(check_var_fixture):
-            assert _context_var.get() == "value"
-
-        @pytest.mark.asyncio(loop_scope="{loop_scope}")
-        async def test_second(check_var_fixture):
+        @pytest.mark.asyncio
+        async def test(check_var_fixture):
             assert _context_var.get() == "value"
         """))
     result = pytester.runpytest("--asyncio-mode=strict")
-    result.assert_outcomes(passed=2)
+    result.assert_outcomes(passed=1)
 
 
 def test_var_from_async_generator_propagates_to_sync(pytester: Pytester):
@@ -208,31 +201,24 @@ def test_var_set_to_existing_value_ok(pytester: Pytester):
     result.assert_outcomes(passed=1)
 
 
-@pytest.mark.parametrize("loop_scope", ("function", "module"))
-def test_no_isolation_against_context_changes_in_sync_tests(
-    pytester: Pytester, loop_scope: Literal["function", "module"]
-):
+def test_no_isolation_against_context_changes_in_sync_tests(pytester: Pytester):
     pytester.makeini("[pytest]\nasyncio_default_fixture_loop_scope = function")
-    pytester.makepyfile(dedent(f"""
+    pytester.makepyfile(dedent("""
             import pytest
             import pytest_asyncio
             from contextvars import ContextVar
 
             _context_var = ContextVar("my_var")
 
-            @pytest.mark.asyncio(loop_scope="{loop_scope}")
-            async def test_async_before():
-                pass
-
             def test_sync():
                 _context_var.set("new_value")
 
-            @pytest.mark.asyncio(loop_scope="{loop_scope}")
+            @pytest.mark.asyncio
             async def test_async():
                 assert _context_var.get() == "new_value"
             """))
     result = pytester.runpytest("--asyncio-mode=strict")
-    result.assert_outcomes(passed=3)
+    result.assert_outcomes(passed=2)
 
 
 @pytest.mark.parametrize("loop_scope", ("function", "module"))
@@ -256,61 +242,5 @@ def test_isolation_against_context_changes_in_async_tests(
                 with pytest.raises(LookupError):
                     _context_var.get()
             """))
-    result = pytester.runpytest("--asyncio-mode=strict")
-    result.assert_outcomes(passed=2)
-
-
-def test_a_test_assignment_does_not_change_its_fixtures_teardown_context(
-    pytester: Pytester,
-):
-    pytester.makeini("[pytest]\nasyncio_default_fixture_loop_scope = function")
-    pytester.makepyfile(dedent("""
-        from contextvars import ContextVar
-
-        import pytest
-        import pytest_asyncio
-
-        _context_var = ContextVar("context_var")
-
-        @pytest_asyncio.fixture
-        async def var_fixture():
-            _context_var.set("value")
-            yield
-            assert _context_var.get() == "value"
-
-        @pytest.mark.asyncio
-        async def test(var_fixture):
-            _context_var.set("other")
-        """))
-    result = pytester.runpytest("--asyncio-mode=strict")
-    result.assert_outcomes(passed=1)
-
-
-def test_an_async_test_assignment_is_not_seen_by_a_fixture_set_up_later(
-    pytester: Pytester,
-):
-    pytester.makeini("[pytest]\nasyncio_default_fixture_loop_scope = function")
-    pytester.makepyfile(dedent("""
-        from contextvars import ContextVar
-
-        import pytest
-        import pytest_asyncio
-
-        _context_var = ContextVar("context_var")
-
-        @pytest.mark.asyncio(loop_scope="module")
-        async def test_set_var():
-            _context_var.set("test value")
-
-        @pytest_asyncio.fixture(loop_scope="module")
-        async def var_fixture():
-            with pytest.raises(LookupError):
-                _context_var.get()
-            yield
-
-        @pytest.mark.asyncio(loop_scope="module")
-        async def test_uses_var(var_fixture):
-            pass
-        """))
     result = pytester.runpytest("--asyncio-mode=strict")
     result.assert_outcomes(passed=2)

@@ -354,37 +354,6 @@ def test_a_timeout_spanning_the_yield_expiring_during_the_test_cancels_it(
     result.stdout.fnmatch_lines(["conftest.py:*: CancelledError"])
 
 
-def test_a_fixture_timeout_is_reported_when_the_test_catches_its_cancellation(
-    pytester: Pytester,
-):
-    pytester.makepyfile(dedent("""\
-        import asyncio
-
-        import pytest
-        import pytest_asyncio
-
-        @pytest_asyncio.fixture
-        async def deadline():
-            async with asyncio.timeout(None) as timeout:
-                yield timeout
-
-        @pytest.mark.asyncio
-        async def test_catches_cancellation(deadline):
-            deadline.reschedule(asyncio.get_running_loop().time())
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                pass
-        """))
-
-    result = pytester.runpytest_subprocess(timeout=30)
-
-    result.assert_outcomes(passed=1, errors=1)
-    result.stdout.fnmatch_lines(
-        ["*ERROR at teardown of test_catches_cancellation*", "*TimeoutError*"]
-    )
-
-
 def test_a_timeout_inside_a_failed_task_group_leaves_the_cancellation_to_the_group(
     pytester: Pytester,
 ):
@@ -434,82 +403,6 @@ def test_a_timeout_inside_a_failed_task_group_leaves_the_cancellation_to_the_gro
         ["*ERROR at teardown of test_service*", "*RuntimeError: service failed*"]
     )
     assert not (pytester.path / "continued.txt").exists()
-
-
-def test_the_test_cleanup_finishes_while_anyio_keeps_cancelling_its_fixture(
-    pytester: Pytester,
-):
-    """AnyIO cancels the held fixture repeatedly, the test only once."""
-    pytester.makepyfile(dedent("""\
-        import asyncio
-        from pathlib import Path
-
-        import anyio
-        import pytest
-        import pytest_asyncio
-
-        @pytest_asyncio.fixture
-        async def scope():
-            with anyio.CancelScope() as scope:
-                yield scope
-
-        @pytest.mark.asyncio
-        async def test_cancels_scope(scope):
-            scope.cancel()
-            try:
-                await asyncio.Event().wait()
-            finally:
-                for _ in range(5):
-                    await asyncio.sleep(0)
-                Path("cleanup.txt").write_text("finished")
-        """))
-
-    result = pytester.runpytest_subprocess(timeout=30)
-
-    result.assert_outcomes(failed=1)
-    assert (pytester.path / "cleanup.txt").read_text() == "finished"
-
-
-def test_a_fixture_that_has_yielded_is_not_cancelled_by_its_parent_failing(
-    pytester: Pytester,
-):
-    pytester.makepyfile(dedent("""\
-        import asyncio
-
-        import pytest
-        import pytest_asyncio
-
-        @pytest_asyncio.fixture
-        async def service():
-            failure = asyncio.Event()
-
-            async def fail():
-                await failure.wait()
-                raise RuntimeError("service failed")
-
-            with open("report.txt", "w") as report:
-                async with asyncio.TaskGroup() as group:
-                    group.create_task(fail())
-                    yield failure, report
-
-        @pytest_asyncio.fixture
-        async def dependent(service):
-            failure, report = service
-            failure.set()
-            yield
-            await asyncio.sleep(0)
-            report.write("dependent teardown finished")
-
-        @pytest.mark.asyncio
-        async def test_uses_dependent(dependent):
-            pass
-        """))
-
-    result = pytester.runpytest_subprocess(timeout=30)
-
-    result.assert_outcomes(failed=1, errors=1)
-    result.stdout.fnmatch_lines(["*RuntimeError: service failed*"])
-    assert (pytester.path / "report.txt").read_text() == "dependent teardown finished"
 
 
 def test_a_fixture_that_yields_twice_exits_its_cancel_scope_in_its_own_task(

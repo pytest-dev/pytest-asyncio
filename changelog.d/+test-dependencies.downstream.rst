@@ -1,1 +1,1 @@
-Added test dependencies on ``anyio >= 4`` and ``pytest-timeout >= 2.3``.
+Added a test dependency on ``anyio >= 4``.
