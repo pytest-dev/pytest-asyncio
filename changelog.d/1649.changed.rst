@@ -1,0 +1,1 @@
+Removed references to Tidelift. Security vulnerabilities should now be reported through GitHub's private vulnerability reporting.
