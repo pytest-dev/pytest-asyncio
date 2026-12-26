@@ -1124,7 +1124,7 @@ dev = [
     { name = "check-wheel-contents" },
     { name = "coverage", extras = ["toml"], specifier = ">=6.3" },
     { name = "hypothesis", specifier = ">=5.7.1" },
-    { name = "myst-parser", specifier = ">=4" },
+    { name = "myst-parser", specifier = ">=5.1" },
     { name = "pre-commit" },
     { name = "pyright", extras = ["nodejs"] },
     { name = "pytest" },
@@ -1134,7 +1134,7 @@ dev = [
     { name = "twine" },
 ]
 docs = [
-    { name = "myst-parser", specifier = ">=4" },
+    { name = "myst-parser", specifier = ">=5.1" },
     { name = "sphinx", specifier = ">=5.3" },
     { name = "sphinx-rtd-theme", specifier = ">=1" },
     { name = "sphinx-tabs", specifier = ">=3.5" },

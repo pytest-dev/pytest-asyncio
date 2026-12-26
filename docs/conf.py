@@ -17,6 +17,7 @@ release = importlib.metadata.version(project)
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#general-configuration
 
 extensions = ["myst_parser", "sphinx_tabs.tabs"]
+myst_enable_extensions = ["alert", "colon_fence"]
 
 templates_path = ["_templates"]
 exclude_patterns = []
