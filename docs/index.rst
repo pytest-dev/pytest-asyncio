@@ -10,6 +10,7 @@ Welcome to pytest-asyncio!
   how-to-guides/index
   reference/index
   support
+  GitHub repository <https://github.com/pytest-dev/pytest-asyncio>
 
 pytest-asyncio is a `pytest <https://docs.pytest.org/en/latest/contents.html>`_ plugin. It facilitates testing of code that uses the `asyncio <https://docs.python.org/3/library/asyncio.html>`_ library.
 
@@ -27,5 +28,7 @@ Note that test classes subclassing the standard `unittest <https://docs.python.o
 are advised to use `unittest.IsolatedAsyncioTestCase <https://docs.python.org/3/library/unittest.html#unittest.IsolatedAsyncioTestCase>`__
 or an async framework such as `asynctest <https://asynctest.readthedocs.io/en/latest>`__.
 
+
+The source code and the `issue tracker <https://github.com/pytest-dev/pytest-asyncio/issues>`__ are on `GitHub <https://github.com/pytest-dev/pytest-asyncio>`__.
 
 pytest-asyncio is available under the `Apache License 2.0 <https://github.com/pytest-dev/pytest-asyncio/blob/main/LICENSE>`_.
