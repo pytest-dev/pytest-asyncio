@@ -63,6 +63,7 @@ test = [
   "hypothesis>=5.7.1",
 ]
 docs = [
+  "myst-parser>=4",
   "sphinx>=5.3",
   "sphinx-rtd-theme>=1",
   "sphinx-tabs>=3.5",

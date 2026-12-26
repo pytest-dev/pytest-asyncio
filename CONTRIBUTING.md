@@ -1,15 +1,12 @@
-============
-Contributing
-============
+# Contributing
 
 Contributions are very welcome.
 
-Tests can be run with ``tox``. Please ensure that all tests are passing and
+Tests can be run with `tox`. Please ensure that all tests are passing and
 coverage at least stays the same before opening a pull request and marking it as
 ready for review.
 
-AI policy
-=========
+## AI policy
 
 We welcome contributions from anyone, including people who use AI tools.
 

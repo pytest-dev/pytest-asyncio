@@ -50,4 +50,4 @@ This is enough for pytest to pick up pytest-asyncio.
 Contributing
 ------------
 
-Contributions are very welcome. See the `contributing guide <https://github.com/pytest-dev/pytest-asyncio/blob/main/CONTRIBUTING.rst>`_.
+Contributions are very welcome. See the `contributing guide <https://github.com/pytest-dev/pytest-asyncio/blob/main/CONTRIBUTING.md>`_.
