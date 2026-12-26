@@ -50,11 +50,4 @@ This is enough for pytest to pick up pytest-asyncio.
 Contributing
 ------------
 
-Contributions are very welcome.
-
-Tests can be run with ``tox``. Please ensure that all tests are passing and
-coverage at least stays the same before opening a pull request and marking it as
-ready for review.
-
-Use of AI in contributions, including issues, pull requests, and comments, must
-follow our `AI policy <.github/AI_POLICY.md>`_.
+Contributions are very welcome. See the `contributing guide <https://github.com/pytest-dev/pytest-asyncio/blob/main/CONTRIBUTING.rst>`_.
