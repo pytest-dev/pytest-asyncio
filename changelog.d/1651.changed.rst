@@ -1,0 +1,1 @@
+The documentation now links to the GitHub repository and the issue tracker from the index page, and to the repository from the sidebar.
