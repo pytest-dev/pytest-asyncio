@@ -1,0 +1,1 @@
+Replaced ``SECURITY.rst`` with ``SECURITY.md`` so that GitHub recognises the security policy.
