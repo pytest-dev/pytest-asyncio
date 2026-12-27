@@ -184,14 +184,11 @@ jobs:
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
     - name: Install towncrier
       run: pip install towncrier==24.8.0
-    - name: Install pandoc
-      run: |
-        sudo apt-get install -y pandoc
     - name: Install pytest-asyncio
       run: pip install .
     - name: Compile Release Notes Draft
       if: ${{ !contains(github.ref, 'refs/tags/') }}
-      run: towncrier build --draft --version "${version}" > release-notes.rst
+      run: towncrier build --draft --version "${version}" > release-notes.md
       env:
         version: ${{ needs.build.outputs.version }}
     - name: Extract release notes from Git tag
@@ -199,13 +196,10 @@ jobs:
       run: |
         set -e
         git fetch --tags --force  # see https://github.com/actions/checkout/issues/290
-        git for-each-ref "${GITHUB_REF}" --format='%(contents)' > release-notes.rst
+        git for-each-ref "${GITHUB_REF}" --format='%(contents)' > release-notes.md
         # Strip signature from signed tags
         sed -i -e "/-----BEGIN PGP SIGNATURE-----/,/-----END PGP SIGNATURE-----\n/d" \
-          -e "/-----BEGIN SSH SIGNATURE-----/,/-----END SSH SIGNATURE-----\n/d" release-notes.rst
-    - name: Convert Release Notes to Markdown
-      run: |
-        pandoc --wrap=preserve -o release-notes.md release-notes.rst
+          -e "/-----BEGIN SSH SIGNATURE-----/,/-----END SSH SIGNATURE-----\n/d" release-notes.md
     - name: Upload artifacts
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:

@@ -1,0 +1,27 @@
+{%- set is_draft_preview = versiondata["version"] == "DRAFT_VERSION" -%}
+{%- if is_draft_preview -%}
+## Unreleased Changes
+{% else -%}
+## [{{ versiondata["version"] }}](https://github.com/pytest-dev/pytest-asyncio/tree/{{ versiondata["version"] }}) - {{ versiondata["date"] }}
+{% endif %}
+
+{% if is_draft_preview -%}
+*Generated for preview on {{ versiondata["date"] }}*
+
+{% endif -%}
+{% for section, _ in sections.items() %}
+{% if sections[section] %}
+{% for category, val in definitions.items() if category in sections[section] %}
+### {{ definitions[category]['name'] }}
+
+{% for text, change_note_refs in sections[section][category].items() %}
+- {{ text }}{% if change_note_refs %} ({{ change_note_refs | join(', ') }}){% endif %}
+
+{% endfor %}
+{{ "\n" -}}
+{% endfor %}
+{% else %}
+
+No significant changes.
+{% endif %}
+{% endfor %}

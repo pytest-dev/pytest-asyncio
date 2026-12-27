@@ -1,1 +1,0 @@
-Removed the ``testing`` and ``docs`` extras, which duplicated the ``test`` and ``docs`` dependency groups.
