@@ -1,0 +1,1 @@
+Security vulnerabilities should now be reported through `GitHub's private vulnerability reporting <https://github.com/pytest-dev/pytest-asyncio/security/advisories/new>`__.
