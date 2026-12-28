@@ -7,6 +7,7 @@
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
 
 import importlib.metadata
+import os
 import pathlib
 
 project = "pytest-asyncio"
@@ -30,3 +31,11 @@ exclude_patterns = []
 
 html_theme = "sphinx_rtd_theme"
 html_static_path = []
+
+
+is_release_on_rtd = (
+    os.getenv("READTHEDOCS") == "True"
+    and os.getenv("READTHEDOCS_VERSION_TYPE") == "tag"
+)
+if is_release_on_rtd:
+    tags.add("is_release")

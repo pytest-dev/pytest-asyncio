@@ -8,7 +8,9 @@ The format is based on `Keep a Changelog <https://keepachangelog.com/en/1.1.0/>`
 
 This project uses `towncrier <https://towncrier.readthedocs.io/>`__ for changelog management and the changes for the upcoming release can be found in https://github.com/pytest-dev/pytest-asyncio/tree/main/changelog.d/.
 
-.. towncrier-draft-entries:: Unreleased changes
+.. only:: not is_release
+
+   .. towncrier-draft-entries:: Unreleased changes
 
 .. towncrier release notes start
 
