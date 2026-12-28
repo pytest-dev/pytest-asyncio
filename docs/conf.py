@@ -38,4 +38,4 @@ is_release_on_rtd = (
     and os.getenv("READTHEDOCS_VERSION_TYPE") == "tag"
 )
 if is_release_on_rtd:
-       tags.add("is_release")  # noqa: F821
+    tags.add("is_release")  # noqa: F821
