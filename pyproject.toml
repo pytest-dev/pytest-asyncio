@@ -67,6 +67,7 @@ docs = [
   "sphinx>=5.3",
   "sphinx-rtd-theme>=1",
   "sphinx-tabs>=3.5",
+  "sphinxcontrib-towncrier",
 ]
 build = [
   "build",
