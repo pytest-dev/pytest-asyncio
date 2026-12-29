@@ -164,7 +164,7 @@ show_missing = true
 [tool.towncrier]
 directory = "changelog.d"
 filename = "docs/reference/changelog.rst"
-title_format = "`{version} <https://github.com/pytest-dev/pytest-asyncio/tree/{version}>`_ - {project_date}"
+template = "changelog.d/template.rst.jinja"
 issue_format = "`#{issue} <https://github.com/pytest-dev/pytest-asyncio/issues/{issue}>`_"
 
 [[tool.towncrier.type]]
