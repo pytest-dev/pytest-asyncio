@@ -1,1 +1,0 @@
-Added dependency on ``myst-parser >= 5.1`` to render the contributing guide in the documentation.
