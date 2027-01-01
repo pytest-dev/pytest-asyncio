@@ -56,3 +56,42 @@ The value can also be set via the ``--asyncio-mode`` command-line option:
 
 
 If the asyncio mode is set in both the pytest configuration file and the command-line option, the command-line option takes precedence. If no asyncio mode is specified, the mode defaults to `strict`.
+
+.. _configuration/asyncio_experimental_runner:
+
+asyncio_experimental_runner
+===========================
+
+Runs each async generator fixture in an asyncio task of its own, from setup to teardown, so that task groups and timeouts can span an async generator fixture's ``yield``.
+See :ref:`concepts/tasks` for an explanation.
+
+The option is experimental: its behavior may change in any release.
+Defaults to ``false``.
+
+.. code-block:: ini
+
+   # pytest.ini
+   [pytest]
+   asyncio_experimental_runner = true
+
+.. _configuration/asyncio_experimental_runner/cancellation:
+
+Cancellation and cleanup
+------------------------
+
+A fixture can be cancelled while in use, for example when a background task in its task group fails or its timeout expires.
+Then:
+
+* Until the fixture is torn down, async tests and fixture setups on its event loop are cancelled: the one that is running, if any, and any that start later.
+* The fixture's own cleanup waits until pytest tears it down, after its dependents, in pytest's usual order.
+  The cancellation is then raised at its ``yield``.
+
+.. _configuration/asyncio_experimental_runner/limitations:
+
+Limitations
+-----------
+
+Cancelling every task in ``asyncio.all_tasks()`` also cancels the fixtures in use.
+Code that then waits for those tasks hangs, because they finish only when pytest tears the fixtures down.
+
+If a fixture's AnyIO cancel scope is cancelled while the fixture is in use, the fixture uses extra CPU until pytest tears it down, for example while its dependents clean up.
