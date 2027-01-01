@@ -1,5 +1,5 @@
 {% if render_title %}
-{% set ref = "main" if versiondata.version == "Unreleased changes" else versiondata.version %}
+{% set ref = "main" if versiondata.version == "Unreleased changes" else "v" ~ versiondata.version %}
 {% set title = "`" ~ versiondata.version ~ " <https://github.com/pytest-dev/pytest-asyncio/tree/" ~ ref ~ ">`_ - " ~ versiondata.date %}
 {{ title }}
 {{ top_underline * ([title|length, 79]|max) }}
